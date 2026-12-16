@@ -10,6 +10,20 @@ caller's snapshot** in Home Assistant.
 > network**. It ships **no** device data, no credentials, no vendor code and no
 > vendor binaries. See [docs/LEGAL.md](docs/LEGAL.md).
 
+> [!CAUTION]
+> **Anyone on your LAN can open your door.** The add-on's control API (port
+> `8099`) is **unauthenticated**: its `/open` route unlocks the door and
+> `/stream.ts` serves the live video, and the emulated cloud
+> (`443`/`1882`/`1884`) accepts any caller. **Your LAN is the only thing
+> protecting your door.** Before installing:
+> - Only run this on a network you fully trust.
+> - Keep the door station (and other IoT devices) on a **segmented / firewalled VLAN** where possible.
+> - **Never expose** ports `8099`, `443`, `1882`, `1884` or `53` to the internet — no port-forwarding.
+> - Keep your Home Assistant instance secured and updated, and keep the captured `/data` and your `device_password` private.
+>
+> If that trade-off isn't acceptable for you, don't install this. Full details in
+> [Security considerations](#security-considerations) and [SECURITY.md](SECURITY.md).
+
 ## Why
 
 These monitors depend on the vendor cloud for discovery, MQTT and the doorbell

@@ -268,14 +268,17 @@ adding the integration: **reload the integration** (Settings → Devices & servi
 
 ## Security considerations
 
-This setup **trusts your LAN**, the same assumption Home Assistant makes. Please
-keep in mind:
+> [!CAUTION]
+> **Anyone who can reach the add-on can open your door.** The control API on port
+> `8099` has **no authentication** — its `/open` route physically unlocks the
+> door, and `/stream.ts` / `/last.jpg` expose the live video and the last
+> snapshot. The emulated discovery (`443`), MQTT (`1882`/`1884`) and the snapshot
+> upload also accept any caller by design. **Your LAN is the only thing
+> protecting your door.**
 
-- **The control API on port `8099` has no authentication.** Its `/open` route
-  **physically unlocks your door**, and `/stream.ts` / `/last.jpg` expose the
-  video and the last snapshot. The emulated discovery (`443`), MQTT
-  (`1882`/`1884`) and the snapshot upload accept any caller by design. In short:
-  **anyone who can reach these ports can open your door and see the camera.**
+This setup **trusts your LAN**, the same assumption Home Assistant makes. Keep in
+mind:
+
 - **Never port-forward** `8099`, `443`, `1882`, `1884` or `53` to the internet.
   Keep the door station and the add-on on a trusted segment; ideally put the
   monitor on a firewalled IoT VLAN that can only reach the add-on.
