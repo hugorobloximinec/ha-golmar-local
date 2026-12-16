@@ -1,5 +1,9 @@
 # ha-golmar-local
 
+**No vendor cloud, no account.** Golmar / Quvii video door stations in Home
+Assistant — doorbell events, caller snapshot, live video and door opening, all
+served locally from your own network.
+
 Keep a **Golmar ART4HW / G2Call+** video door station (a "Quvii" device) working
 **fully offline**, with no dependency on the `*.qvcloud.net` cloud — while still
 getting the live video, door opening and a **doorbell push notification with the
@@ -27,19 +31,6 @@ caller's snapshot** in Home Assistant.
 > If handing that level of door access to everything on your LAN is a problem for
 > your situation, this project isn't the right fit. More detail in
 > [Security considerations](#security-considerations) and [SECURITY.md](SECURITY.md).
-
-## Why
-
-These monitors depend on the vendor cloud for discovery, MQTT and the doorbell
-snapshot upload. If the cloud goes away (or you simply want a local-only home),
-the convenience features stop. This project re-implements, locally, only the
-small slice of that cloud the monitor needs, so the device keeps working without
-ever talking to the internet.
-
-The physical doorbell (street panel → monitor over the G2+ bus) **always rings**
-regardless of any of this — that path is independent of the cloud. What this
-project restores is the *digital* side: the call event, the snapshot and video
-access in Home Assistant.
 
 ## How this compares
 
@@ -78,6 +69,19 @@ on a device that is **completely independent of the vendor cloud**.
 
 \* As described by those projects' own READMEs at the time of writing — they're
 active, so check them too; features may change.
+
+## Why
+
+These monitors depend on the vendor cloud for discovery, MQTT and the doorbell
+snapshot upload. If the cloud goes away (or you simply want a local-only home),
+the convenience features stop. This project re-implements, locally, only the
+small slice of that cloud the monitor needs, so the device keeps working without
+ever talking to the internet.
+
+The physical doorbell (street panel → monitor over the G2+ bus) **always rings**
+regardless of any of this — that path is independent of the cloud. What this
+project restores is the *digital* side: the call event, the snapshot and video
+access in Home Assistant.
 
 ## How it works
 
