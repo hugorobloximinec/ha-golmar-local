@@ -266,6 +266,27 @@ If any of door/video is missing as an entity, you set `device_password` after
 adding the integration: **reload the integration** (Settings → Devices & services
 → Golmar Local → ⋮ → Reload) and they appear.
 
+## Security considerations
+
+This setup **trusts your LAN**, the same assumption Home Assistant makes. Please
+keep in mind:
+
+- **The control API on port `8099` has no authentication.** Its `/open` route
+  **physically unlocks your door**, and `/stream.ts` / `/last.jpg` expose the
+  video and the last snapshot. The emulated discovery (`443`), MQTT
+  (`1882`/`1884`) and the snapshot upload accept any caller by design. In short:
+  **anyone who can reach these ports can open your door and see the camera.**
+- **Never port-forward** `8099`, `443`, `1882`, `1884` or `53` to the internet.
+  Keep the door station and the add-on on a trusted segment; ideally put the
+  monitor on a firewalled IoT VLAN that can only reach the add-on.
+- The captured data in the add-on's `/data` (discovery blob + IoT shadow) holds
+  **device identifiers and possibly cloud credentials** — keep it private, don't
+  publish it. `device_password` is a secret.
+- This is **experimental, reverse-engineered software with no warranty**; it
+  moves the device off the vendor cloud, so your network is the trust boundary.
+
+See [SECURITY.md](../SECURITY.md) for the full policy and how to report issues.
+
 ## Troubleshooting
 
 - **Monitor won't re-link after an add-on restart** (`reconnect_age` stays

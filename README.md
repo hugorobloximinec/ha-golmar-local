@@ -136,6 +136,31 @@ Full, step-by-step instructions: **[docs/SETUP.md](docs/SETUP.md)**.
   (ports `34567` / `443`), reimplemented clean-room; the local-cloud emulation
   (doorbell event + snapshot + MQTT) is separate. All of it is local, no cloud.
 
+## Security considerations
+
+This project is **local-first and trusts your LAN**, like Home Assistant itself.
+A few things you must know:
+
+- **The control API (port `8099`) is unauthenticated.** It exposes `/open` (which
+  **unlocks your door**), `/stream.ts` (live video) and `/last.jpg`. Anyone who
+  can reach that port on your HA host can open the door and watch the video. The
+  emulated discovery/MQTT (`443`/`1882`/`1884`) and the snapshot upload accept any
+  caller too. **Never expose these ports to the internet** (no port-forwarding),
+  and keep the door station and the add-on on a trusted network — ideally a
+  firewalled VLAN.
+- **The device is redirected away from the vendor cloud** and made to trust a
+  certificate generated on your own instance; your network becomes the trust
+  boundary.
+- **Captured data is sensitive.** Bootstrap stores your device's discovery blob
+  and IoT shadow in the add-on's `/data`; these hold device identifiers and may
+  hold cloud credentials. Keep that private — don't commit or share it (the
+  repo's `.gitignore` already excludes it). `device_password` (your bind code) is
+  a secret too.
+- **Experimental, reverse-engineered, no warranty** — it bypasses the vendor's
+  cloud security model; use it at your own risk on your own hardware.
+
+See [SECURITY.md](SECURITY.md) for the full trust model and how to report issues.
+
 ## License
 
 [Apache-2.0](LICENSE).
