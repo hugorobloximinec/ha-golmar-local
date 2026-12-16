@@ -45,6 +45,11 @@ options:
   wake_seconds: 90
   puback: true
   verbose: false
+  device_password: ""
+  monitor_ip: ""
+  door_channel: 1
+  lock_number: 1
+  door_password_sha256: true
 schema:
   mode: list(bootstrap|offline)
   auto_offline: bool
@@ -59,3 +64,8 @@ schema:
   wake_seconds: int(10,600)
   puback: bool
   verbose: bool
+  device_password: password?
+  monitor_ip: str?
+  door_channel: int(1,8)
+  lock_number: int(1,8)
+  door_password_sha256: bool

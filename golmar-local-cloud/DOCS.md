@@ -31,6 +31,18 @@ bind **port 443**.
 | `wake_seconds` | `90` | Duration of a video "wake" window. |
 | `puback` | `true` | Acknowledge the monitor's QoS1 publishes. |
 | `verbose` | `false` | Log full MQTT/HTTP traffic (for debugging). |
+| `device_password` | (empty) | **Door open.** Your monitor's device password. Leave empty to disable the open-door feature. When set, the add-on exposes `/open` and the integration adds an **Open door** button. |
+| `monitor_ip` | (auto) | The door station monitor's LAN IP (for the local unlock). Auto-detected from the device's connection if empty. |
+| `door_channel` | `1` | Door/channel number passed to the unlock command. |
+| `lock_number` | `1` | Lock number passed to the unlock command. |
+| `door_password_sha256` | `true` | Hash the body password with SHA-256 (required by most monitors). Set `false` only if yours expects a plain password. |
+
+> **Door open** is a direct local HTTPS unlock (`/tdkcgi`) to the monitor — no
+> cloud, no vendor code. The monitor only answers while awake, so `/open` wakes it
+> and waits first (it can take a few seconds). After setting `device_password`,
+> **reload the Golmar Local integration** (or restart HA) for the button to appear.
+> Treat the control API as LAN-trusted: anyone who can reach port 8099 can ring
+> `/open`.
 
 ## Typical flow
 
@@ -45,8 +57,9 @@ offered automatically under Settings → Devices & services (no manual host/port
 
 ## Control API (port 8099)
 
-`/ring`, `/last.jpg`, `/reconnect_age`, `/wake`, `/status`. Used by the
-`golmar_local` integration (and usable from manual automations).
+`/ring`, `/last.jpg`, `/reconnect_age`, `/wake`, `/status`, and `/open` (door
+unlock, only when `device_password` is set). Used by the `golmar_local`
+integration (and usable from manual automations).
 
 ## Data & privacy
 

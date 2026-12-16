@@ -54,6 +54,9 @@
     "button": {
       "wake": {
         "name": "Despertar vídeo"
+      },
+      "open_door": {
+        "name": "Abrir puerta"
       }
     },
     "sensor": {

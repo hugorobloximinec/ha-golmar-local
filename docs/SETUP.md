@@ -142,10 +142,30 @@ It adds, with no YAML:
   retries, so it is never empty),
 - a **binary_sensor** for the call state,
 - a **button** to wake the monitor's video channel,
+- an **Open door** button — *only* when you've set a `device_password` (see
+  "Opening the door" below),
 - diagnostic sensors (reconnect age, mode, device id).
 
-> Live video and door-opening are LAN-direct to the monitor and handled by a
-> companion integration, not by this one.
+> **Live video** is LAN-direct to the monitor and is handled by a companion
+> integration, not by this one. **Door-opening** is built in (below).
+
+## 6. Opening the door (optional)
+
+The add-on can send the monitor a **local unlock** command — a direct HTTPS
+request to its `/tdkcgi` endpoint on your LAN, with no cloud and no vendor code.
+
+1. In the add-on options set **`device_password`** to your monitor's device
+   password. (Optional: `monitor_ip` if auto-detection doesn't find it, and
+   `door_channel` / `lock_number` if your unit isn't the default `1`/`1`.)
+2. Restart the add-on, then **reload the Golmar Local integration** (or restart
+   HA). An **Open door** button appears.
+3. Press it to open. Because the monitor only answers while awake, `/open` wakes
+   it and waits for its port first, so it can take a few seconds.
+
+> The monitor's password is hashed (SHA-256) before it's sent, matching the
+> device's CGI. If your unit rejects it, try `door_password_sha256: false`.
+> Security: anyone who can reach the add-on's port 8099 can trigger `/open`, so
+> keep the control API on a trusted LAN.
 
 ### Manual alternative (advanced)
 
@@ -156,7 +176,10 @@ API:
 - `GET http://<HA-IP>:8099/last.jpg` → last caller snapshot (JPEG).
 - `GET http://<HA-IP>:8099/reconnect_age` → seconds since the last MQTT re-link.
 - `GET http://<HA-IP>:8099/wake` → ask the monitor to open its video channel.
-- `GET http://<HA-IP>:8099/status` → JSON health.
+- `GET http://<HA-IP>:8099/open` → open the door (only if `device_password` is
+  set); replies `OK …` / `FAIL …`.
+- `GET http://<HA-IP>:8099/status` → JSON health (now also `can_open`,
+  `monitor_ip`).
 
 A minimal manual setup: a `command_line` binary sensor polling `/ring`, and an
 automation that, on `ON`, fetches `/last.jpg` and sends a notification.

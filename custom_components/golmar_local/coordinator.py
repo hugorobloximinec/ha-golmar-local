@@ -14,6 +14,7 @@ from typing import Any
 from aiohttp import ClientTimeout
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -98,3 +99,19 @@ class GolmarLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("wake request failed: %s", err)
             raise
+
+    async def async_open(self) -> str:
+        """Open the door (local /tdkcgi unlock, performed by the add-on)."""
+        try:
+            async with self._session.get(
+                self._url("/open"), timeout=ClientTimeout(total=25)
+            ) as resp:
+                text = (await resp.text()).strip()
+                if resp.status != 200:
+                    raise HomeAssistantError(f"Door open failed: {text or resp.status}")
+                return text
+        except HomeAssistantError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("open request failed: %s", err)
+            raise HomeAssistantError(f"Door open request failed: {err}") from err

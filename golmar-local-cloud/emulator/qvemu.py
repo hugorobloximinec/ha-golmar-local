@@ -89,6 +89,14 @@ WAKE_SECONDS = int(opt("wake_seconds", 90) or 90)
 PUBACK = bool(opt("puback", True))
 VERBOSE = bool(opt("verbose", False))
 
+# Door open (local /tdkcgi unlock, sent straight to the monitor; disabled unless a
+# device password is set). monitor_ip is auto-detected from the device if left empty.
+DEVICE_PASSWORD = opt("device_password", "") or ""
+MONITOR_IP = opt("monitor_ip", "") or ""
+DOOR_CHANNEL = int(opt("door_channel", 1) or 1)
+LOCK_NUMBER = int(opt("lock_number", 1) or 1)
+DOOR_PW_SHA256 = bool(opt("door_password_sha256", True))
+
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
 LOGDIR = DATA
@@ -123,8 +131,27 @@ _lock = threading.Lock()
 _ring_until = 0.0
 _wake_until = 0.0
 _last_reconnect = 0.0
+_device_ip = ""            # last IP the monitor connected from (for local door open)
 _disc_lock = threading.Lock()
 _disc_cache = {"body": None, "ts": 0.0}
+
+
+def _note_device_ip(ip):
+    """Remember the IP the monitor connects from, so we can reach its local CGI."""
+    global _device_ip
+    if ip and ip != _device_ip:
+        _device_ip = ip
+
+
+def _wait_tcp(host, port, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            with socket.create_connection((host, int(port)), timeout=1.5):
+                return True
+        except OSError:
+            time.sleep(0.5)
+    return False
 
 
 # --------------------------------------------------------------------------- #
@@ -766,6 +793,7 @@ def _detect_alarm(topic, payload):
 
 def handle_mqtt_fake(raw, addr):
     log(f"mqtt <- connection from {addr[0]}:{addr[1]} (offline)")
+    _note_device_ip(addr[0])
     try:
         conn = server_ctx().wrap_socket(raw, server_side=True)
     except Exception as e:
@@ -908,6 +936,7 @@ def handle_mqtt_proxy(raw, addr):
     except Exception:
         port = 1884
     log(f"mqtt <- connection from {addr[0]}:{addr[1]} (bootstrap proxy)")
+    _note_device_ip(addr[0])
     try:
         mon = server_ctx().wrap_socket(raw, server_side=True)
     except Exception as e:
@@ -998,6 +1027,62 @@ def _http_reply(c, code, body=b"", ctype="text/plain"):
         pass
 
 
+def opendoor():
+    """Open the door with one local /tdkcgi unlock request to the monitor.
+
+    Independent reimplementation of the monitor's local CGI contract (an XML
+    envelope POSTed over HTTPS) for interoperability - no cloud and no vendor
+    SDK. Needs a device password (DEVICE_PASSWORD) and the monitor's LAN IP
+    (MONITOR_IP, else the IP the device last connected from). The monitor only
+    answers its CGI while awake, so we wake it and wait for the port first.
+    Returns (ok, detail)."""
+    import hashlib
+    import ssl as _ssl
+    import urllib.request
+    global _wake_until
+    pw = DEVICE_PASSWORD
+    if not pw:
+        return False, "device_password not set"
+    host = MONITOR_IP or _device_ip
+    if not host:
+        return False, "monitor ip unknown (set monitor_ip or wait for the device)"
+
+    def sha(v):
+        return hashlib.sha256(v.encode("utf-8")).hexdigest()
+
+    header_pw = sha(pw)                                   # CGI header auth is always hashed
+    content_pw = sha(pw) if DOOR_PW_SHA256 else pw        # body password per device capability
+
+    # wake the monitor (its CGI port opens on wake / during a call) and wait for it
+    _wake_until = time.time() + WAKE_SECONDS
+    if not _wait_tcp(host, 443, 12):
+        return False, f"monitor {host}:443 not reachable (still asleep?)"
+
+    body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<envelope><body><command>set.device.opendoor</command>'
+        '<content class="com.quvii.qvweb.device.bean.requset.DeviceUnlockContent">'
+        f"<door>{DOOR_CHANNEL}</door><locknumber>{LOCK_NUMBER}</locknumber>"
+        f"<password>{content_pw}</password></content></body>"
+        f"<header><password>{header_pw}</password><passwordencode>1</passwordencode>"
+        "<security>username</security><username>adminapp2</username></header></envelope>"
+    ).encode("utf-8")
+    req = urllib.request.Request(f"https://{host}:443/tdkcgi", data=body,
+                                 headers={"Content-Type": "application/xml"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10,
+                                    context=_ssl._create_unverified_context()) as r:
+            resp = r.read().decode("utf-8", "replace")
+    except Exception as e:
+        log(f"*** OPEN DOOR {host} request failed: {e!r} ***")
+        return False, f"request failed: {e!r}"
+    m = re.search(r"<error>\s*([0-9-]+)\s*</error>", resp)
+    err = m.group(1) if m else "?"
+    ok = err == "0"
+    log(f"*** OPEN DOOR {host} door={DOOR_CHANNEL} lock={LOCK_NUMBER} -> error={err} ***")
+    return ok, f"error={err}"
+
+
 def control_http(port=8099):
     global _wake_until
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1032,8 +1117,14 @@ def control_http(port=8099):
                       "reconnect_age": int(time.time() - _last_reconnect) if _last_reconnect else 99999,
                       "have_shadow": bool(_load_shadow_reply()),
                       "have_discovery": bool(_disc_cache["body"]),
-                      "server_ip": SERVER_IP}
+                      "server_ip": SERVER_IP,
+                      "can_open": bool(DEVICE_PASSWORD),
+                      "monitor_ip": MONITOR_IP or _device_ip}
                 _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
+            elif "/open" in first:
+                ok, detail = opendoor()
+                _http_reply(c, "200 OK" if ok else "503 Service Unavailable",
+                            (("OK " if ok else "FAIL ") + detail + "\n").encode())
             elif "/wake" in first:
                 _wake_until = time.time() + WAKE_SECONDS
                 log(f"*** WAKE (HTTP {a[0]}): window {WAKE_SECONDS}s ***")

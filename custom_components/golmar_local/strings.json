@@ -46,7 +46,8 @@
       "snapshot": { "name": "Snapshot" }
     },
     "button": {
-      "wake": { "name": "Wake video" }
+      "wake": { "name": "Wake video" },
+      "open_door": { "name": "Open door" }
     },
     "sensor": {
       "reconnect_age": { "name": "MQTT reconnect age" },

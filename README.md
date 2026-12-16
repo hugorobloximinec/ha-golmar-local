@@ -46,12 +46,16 @@ Two pieces, in this one repo:
 - **`custom_components/golmar_local/`** — a **HACS integration** that talks to the
   add-on's control API and exposes native entities with no YAML: an `event`
   (doorbell), an `image` (caller snapshot), a `binary_sensor` (call in progress),
-  a `button` (wake the video channel) and diagnostic sensors.
+  a `button` (wake the video channel), an **Open door** button (when a device
+  password is set) and diagnostic sensors.
 
-> **Live video and door-opening** are LAN-direct to the monitor and are out of
-> scope here — a companion integration (e.g. a `golmar-quvii` fork) handles the
-> camera stream and the open-door button on your local network. This project is
-> the *local-cloud* side: the doorbell event and the snapshot.
+> **Door-opening** is built in: set a `device_password` and the add-on sends the
+> monitor a local unlock (`/tdkcgi`) on your LAN — no cloud, no vendor code — and
+> the integration adds an **Open door** button.
+>
+> **Live video** is LAN-direct to the monitor and is still out of scope here (a
+> companion integration handles the camera stream). This project is the
+> *local-cloud* side: the doorbell event, the snapshot, and the door release.
 
 ### The key technical points
 
