@@ -1104,6 +1104,9 @@ def main():
     os.makedirs(DATA, exist_ok=True)
     if MODE == "bootstrap" and AUTO_OFFLINE and os.path.exists(CAPTURED_FILE):
         _runtime_mode = "offline"
+    # If everything is already captured (e.g. data restored from a backup),
+    # go straight to offline without ever contacting the cloud.
+    _maybe_complete_bootstrap()
     log("=== golmar-local-cloud emulator started ===")
     log(f"mode={_runtime_mode} (configured={MODE}) devid={devid() or '(not learned yet)'} "
         f"server_ip={SERVER_IP} discovery_host={DISCOVERY_HOST} broker_host={BROKER_HOST}")
