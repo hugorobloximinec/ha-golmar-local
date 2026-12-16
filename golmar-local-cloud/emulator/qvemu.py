@@ -538,33 +538,109 @@ def _load_shadow_reply():
         return None
 
 
+def _rewrite_node(o):
+    """In place: point serverHost at us and renew the upload key expiry."""
+    if isinstance(o, dict):
+        for k, v in list(o.items()):
+            if k == "serverHost" and isinstance(v, str):
+                o[k] = f"https://{DISCOVERY_HOST}"
+            elif k in ("csKeyExpire", "expire") and isinstance(v, (int, float, str)):
+                try:
+                    o[k] = int(time.time() * 1000) + 30 * 86400 * 1000
+                except Exception:
+                    pass
+            else:
+                _rewrite_node(v)
+    elif isinstance(o, list):
+        for v in o:
+            _rewrite_node(v)
+
+
+def _find_keyed(o, key):
+    """All sub-objects stored under `key` anywhere in the shadow."""
+    out = []
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == key and isinstance(v, (dict, list)):
+                out.append(v)
+            else:
+                out.extend(_find_keyed(v, key))
+    elif isinstance(o, list):
+        for v in o:
+            out.extend(_find_keyed(v, key))
+    return out
+
+
+def _server_host_of(o):
+    """First serverHost value found in a sub-object, or None."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "serverHost" and isinstance(v, str):
+                return v
+            r = _server_host_of(v)
+            if r is not None:
+                return r
+    elif isinstance(o, list):
+        for v in o:
+            r = _server_host_of(v)
+            if r is not None:
+                return r
+    return None
+
+
+def _blank_server_host(o):
+    """Set every serverHost to '' in place (restores a desired/reported delta)."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "serverHost" and isinstance(v, str):
+                o[k] = ""
+            else:
+                _blank_server_host(v)
+    elif isinstance(o, list):
+        for v in o:
+            _blank_server_host(v)
+
+
 def _rewrite_shadow(payload):
     """Point the snapshot upload (serverHost) at us and renew the key expiry so
-    the monitor uploads the doorbell photo to our fake-S3 instead of AWS."""
+    the monitor uploads the doorbell photo to our fake-S3 instead of AWS.
+
+    We rewrite ONLY the shadow's `desired` state, never `reported`. The monitor
+    adopts a new serverHost only when it sees desired != reported (a config
+    delta); if both carry our host there is no delta and it keeps uploading to
+    its cached AWS host, so the photo never reaches our fake-S3. Leaving
+    `reported` as the captured AWS host preserves that delta."""
     try:
         obj = json.loads(payload.decode("utf-8", "replace")) if isinstance(payload, bytes) else payload
-
-        def walk(o):
-            if isinstance(o, dict):
-                for k, v in list(o.items()):
-                    if k == "serverHost" and isinstance(v, str):
-                        o[k] = f"https://{DISCOVERY_HOST}"
-                    elif k in ("csKeyExpire", "expire") and isinstance(v, (int, float, str)):
-                        try:
-                            o[k] = int(time.time() * 1000) + 30 * 86400 * 1000
-                        except Exception:
-                            pass
-                    else:
-                        walk(v)
-            elif isinstance(o, list):
-                for v in o:
-                    walk(v)
-
-        walk(obj)
+        desired = _find_keyed(obj, "desired")
+        if desired:
+            for d in desired:
+                _rewrite_node(d)
+        else:
+            # flat/older shadow shape with no desired/reported split
+            _rewrite_node(obj)
         return obj
     except Exception as e:
         log(f"shadow rewrite failed: {e!r}")
         return None
+
+
+def _shadow_delta_guard(shrep):
+    """Restore the desired/reported serverHost delta before serving. A shadow
+    captured by an older build may have had `reported` rewritten to our host
+    too; then reported.serverHost == desired.serverHost, the monitor sees no
+    delta and never adopts our host. Blank reported.serverHost in that case so
+    the delta returns. Operates on the (copied) object the caller passes in."""
+    try:
+        desired = _find_keyed(shrep, "desired")
+        d_host = _server_host_of(desired[0]) if desired else None
+        if d_host:
+            for rep in _find_keyed(shrep, "reported"):
+                if _server_host_of(rep) == d_host:
+                    _blank_server_host(rep)
+    except Exception:
+        pass
+    return shrep
 
 
 # --------------------------------------------------------------------------- #
@@ -868,6 +944,7 @@ def handle_mqtt_fake(raw, addr):
                         shrep = _load_shadow_reply()
                         if shrep:
                             shrep = copy.deepcopy(shrep)
+                            _shadow_delta_guard(shrep)
                             if isinstance(shrep, dict):
                                 shrep["timestamp"] = int(time.time() * 1000)
                             rep = json.dumps(shrep, separators=(",", ":"), ensure_ascii=False)
