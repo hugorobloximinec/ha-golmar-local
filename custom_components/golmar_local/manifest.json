@@ -1,12 +1,12 @@
 {
   "domain": "golmar_local",
   "name": "Golmar Local",
-  "version": "0.1.0",
+  "codeowners": ["@santirguez"],
   "config_flow": true,
   "documentation": "https://github.com/santirguez/ha-golmar-local",
-  "issue_tracker": "https://github.com/santirguez/ha-golmar-local/issues",
-  "codeowners": ["@santirguez"],
-  "iot_class": "local_polling",
   "integration_type": "hub",
-  "requirements": []
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/santirguez/ha-golmar-local/issues",
+  "requirements": [],
+  "version": "0.1.0"
 }

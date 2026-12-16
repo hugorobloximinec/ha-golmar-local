@@ -9,11 +9,6 @@ url: https://github.com/santirguez/ha-golmar-local
 arch:
   - aarch64
   - amd64
-  - armv7
-  - armhf
-  - i386
-startup: application
-boot: auto
 init: false
 # The monitor connects to fixed cloud hostnames on 443/MQTT; host networking lets
 # the add-on answer on the host IP that your DNS rewrite points those hostnames to.
