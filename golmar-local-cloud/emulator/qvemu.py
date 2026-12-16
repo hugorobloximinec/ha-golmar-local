@@ -1182,6 +1182,8 @@ def handle_stream(c):
     global _wake_until
     import subprocess
     import os
+    import queue
+    import select
     if not DEVICE_PASSWORD:
         _http_reply(c, "503 Service Unavailable", b"device_password not set\n")
         return
@@ -1193,6 +1195,7 @@ def handle_stream(c):
         _http_reply(c, "503 Service Unavailable", b"stream busy (one viewer at a time)\n")
         return
     ff = None
+    aud_w = None
     stop = {"v": False}
     try:
         try:
@@ -1224,9 +1227,10 @@ def handle_stream(c):
         if audio_on:
             aud_r, aud_w = os.pipe()
             # wallclock timestamps on both live inputs keep audio and video aligned
-            cmd += ["-use_wallclock_as_timestamps", "1", "-f", "h264", "-i", "pipe:0",
-                    "-use_wallclock_as_timestamps", "1", "-f", "alaw", "-ar", "8000",
-                    "-ac", "1", "-i", f"pipe:{aud_r}",
+            cmd += ["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "512",
+                    "-f", "h264", "-i", "pipe:0",
+                    "-use_wallclock_as_timestamps", "1", "-thread_queue_size", "512",
+                    "-f", "alaw", "-ar", "8000", "-ac", "1", "-i", f"pipe:{aud_r}",
                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "64k", "-ar", "8000"]
         else:
@@ -1237,28 +1241,73 @@ def handle_stream(c):
             stderr=subprocess.DEVNULL, pass_fds=(aud_r,) if audio_on else ())
         if audio_on:
             os.close(aud_r)  # the child owns the read end now
-            # prime a little A-law silence (0xD5) so ffmpeg can start the audio
-            # stream immediately even if the first real frame is a moment away
-            try:
-                os.write(aud_w, b"\xd5" * 1600)  # ~200 ms at 8 kHz
-            except OSError:
-                pass
         c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
                   b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+
+        # Video and audio reach ffmpeg over two separate pipes, each drained by
+        # its OWN writer thread fed from a bounded queue. This matters: with a
+        # single thread writing both pipes, a large video write that blocks
+        # (ffmpeg waiting to interleave audio) would starve the audio pipe, and
+        # that cross-pipe stall deadlocks ffmpeg and hangs the session, holding
+        # the single-viewer lock forever. Independent writers break the cycle;
+        # the queues drop their oldest item when full so the monitor reader is
+        # never blocked indefinitely.
+        vq = queue.Queue(maxsize=240)
+        aq = queue.Queue(maxsize=400) if audio_on else None
+
+        def _enqueue(q, b):
+            try:
+                q.put_nowait(b)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    q.put_nowait(b)
+                except queue.Full:
+                    pass
+
+        def _pipe_writer(q, write_one):
+            while True:
+                try:
+                    b = q.get(timeout=0.5)
+                except queue.Empty:
+                    if stop["v"]:
+                        break
+                    continue
+                if b is None:
+                    break
+                try:
+                    write_one(b)
+                except Exception:
+                    stop["v"] = True
+                    break
+
+        def _write_video(b):
+            ff.stdin.write(b)
+            ff.stdin.flush()
+
+        def _write_audio(b):
+            os.write(aud_w, b)
+
+        threading.Thread(target=_pipe_writer, args=(vq, _write_video), daemon=True).start()
+        if audio_on:
+            # prime ~200 ms of A-law silence (0xD5) so ffmpeg starts the audio
+            # track at once, even if the first real frame is a moment away
+            _enqueue(aq, b"\xd5" * 1600)
+            threading.Thread(target=_pipe_writer, args=(aq, _write_audio), daemon=True).start()
 
         def feed():
             def on_video(b):
                 if stop["v"]:
                     raise OSError("stopped")
-                ff.stdin.write(b)
+                _enqueue(vq, b)
 
             def on_audio(b):
-                if stop["v"] or aud_w is None:
+                if stop["v"] or aq is None:
                     return
-                try:
-                    os.write(aud_w, b)
-                except OSError:
-                    pass
+                _enqueue(aq, b)
             try:
                 reason = qvvideo.stream_media(
                     host, DEVICE_PASSWORD, key,
@@ -1270,19 +1319,25 @@ def handle_stream(c):
                 vlog(f"stream feed stopped: {e!r}")
             finally:
                 stop["v"] = True
-                try:
-                    ff.stdin.close()
-                except Exception:
-                    pass
-                if aud_w is not None:
-                    try:
-                        os.close(aud_w)
-                    except Exception:
-                        pass
+                vq.put(None)
+                if aq is not None:
+                    aq.put(None)
 
         threading.Thread(target=feed, daemon=True).start()
+        # Read ffmpeg's MPEG-TS with a stall watchdog: select so the read never
+        # blocks forever, and if ffmpeg produces nothing for a while the session
+        # is wedged, so stop it and let the finally free the single-viewer lock.
+        stall = 0.0
         while not stop["v"]:
-            chunk = ff.stdout.read(4096)
+            r, _, _ = select.select([ff.stdout], [], [], 1.0)
+            if not r:
+                stall += 1.0
+                if stall >= 20.0:
+                    vlog("stream stalled (no ffmpeg output for 20s); stopping")
+                    break
+                continue
+            stall = 0.0
+            chunk = ff.stdout.read1(65536)
             if not chunk:
                 break
             try:
@@ -1298,6 +1353,11 @@ def handle_stream(c):
                 ff.kill()
         except Exception:
             pass
+        if aud_w is not None:
+            try:
+                os.close(aud_w)
+            except Exception:
+                pass
         try:
             c.close()
         except Exception:
