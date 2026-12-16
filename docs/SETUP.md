@@ -1,7 +1,8 @@
 # Setup guide
 
 This walks you from a cloud-dependent **Golmar ART4HW / G2Call+** to a fully
-local one, with a doorbell push + snapshot in Home Assistant.
+local one, with a doorbell push + snapshot, **live video** and **door-open** in
+Home Assistant — no cloud, no vendor code.
 
 > Read [LEGAL.md](LEGAL.md) first. Use only with your own hardware.
 
@@ -17,9 +18,14 @@ This project has **two** components. You need both:
    port `8099`. Install this **second** — when you add it, it asks for that
    control API (Host = your Home Assistant host IP, Port = `8099`).
 
-The full flow is: **install add-on → start it → DNS rewrites → bootstrap
-(power-cycle the door station once) → it goes offline → install the integration
-→ test a call.** Each step is below.
+The full flow is: **install add-on → DNS rewrites → (optional) set
+`device_password` for door + video → start it → bootstrap (power-cycle the door
+station once) → it goes offline → install the integration → test a call.** Each
+step is below.
+
+> **What you'll end up with** (all local): a doorbell **event**, a caller
+> **snapshot** image, a live **camera**, an **Open door** button, and diagnostic
+> sensors. The camera and door button need `device_password` (step in §6/§7).
 
 > **A one-time door-station reboot is required.** During bootstrap the add-on can
 > only capture your device's discovery blob and IoT shadow while the monitor
@@ -35,6 +41,12 @@ The full flow is: **install add-on → start it → DNS rewrites → bootstrap
 - One-time internet access from the Home Assistant host **during bootstrap**
   (to capture your device's discovery blob and IoT shadow). After that it runs
   with no internet at all.
+- **For door + live video (optional):** your monitor's **bind code** — the
+  ~8-character code on the device's QR label, also shown in the Quvii / G2Call+
+  app under the device's details (not your account password). You'll put it in the
+  add-on's `device_password` option.
+- **For live video only:** nothing extra to install — `ffmpeg` and the crypto
+  library ship inside the add-on image.
 
 ## 1. Install the add-on
 
@@ -223,6 +235,32 @@ Notes:
 - The live path needs `ffmpeg` and the `cryptography` module; both are bundled in
   the add-on image (the rest of the add-on is standard-library only).
 
+## 8. Verify it all works
+
+A quick end-to-end checklist once everything is set up:
+
+1. **Add-on health** — open `http://<HA-IP>:8099/status` (or the diagnostic
+   sensors). You want:
+   - `"mode": "offline"`, `"have_discovery": true`, `"have_shadow": true`,
+   - a non-empty `"devid"` and a low `"reconnect_age"` (seconds, not `99999`),
+   - `"monitor_ip"` filled in (auto-detected from the monitor's connection),
+   - `"can_open": true` and `"can_stream": true` if you set `device_password`.
+
+   > `reconnect_age: 99999` or an empty `monitor_ip` means the monitor isn't
+   > talking to the add-on yet — re-check your DNS rewrites (step 2) and that you
+   > power-cycled the monitor (step 3).
+
+2. **Doorbell** — make a call from the street panel. The `event` entity fires and
+   the `image` entity shows the caller within a couple of seconds.
+3. **Live video** — open the **camera** entity. It wakes the monitor and starts
+   streaming within a few seconds (one viewer at a time).
+4. **Door** — press the **Open door** button. (It physically releases the latch —
+   test when it's safe to.)
+
+If any of door/video is missing as an entity, you set `device_password` after
+adding the integration: **reload the integration** (Settings → Devices & services
+→ Golmar Local → ⋮ → Reload) and they appear.
+
 ## Troubleshooting
 
 - **Monitor won't re-link after an add-on restart** (`reconnect_age` stays
@@ -235,3 +273,15 @@ Notes:
   `verbose: true` temporarily to see the MQTT traffic in the log.
 - **Snapshot missing from the notification**: you probably read `/last.jpg` too
   early — add the ~2 s wait + retry described above.
+- **No camera / Open door entity**: the add-on needs `device_password` set
+  (`/status` → `can_stream`/`can_open` must be `true`), then **reload the
+  integration**. Check the entities aren't disabled in the entity settings.
+- **Camera stays idle or errors**: the monitor has **one media slot** — close any
+  other viewer first. It can take a few seconds to wake. If it never starts, check
+  the add-on log (`/stream.ts`): `monitor asleep` means the wake didn't reach the
+  monitor (DNS/bootstrap), `could not read stream key` means the local CGI didn't
+  answer (wrong `device_password`). If video is distorted, try `video_stream: 1`
+  (main stream) / a different `video_channel`.
+- **Open door replies `FAIL`**: usually a wrong `device_password` or hashing mode
+  — try `door_password_sha256: false`, and set `door_channel` / `lock_number` to
+  match your unit.

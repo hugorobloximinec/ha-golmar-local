@@ -82,19 +82,45 @@ Integration, via HACS / the **Marketplace**:
 
 ## Quick start
 
-1. Install the **Golmar Local Cloud** add-on — use the add-on button above, or
-   Add-on Store → ⋮ → Repositories → add this repo's URL → install it.
-2. Point the vendor hostnames at your Home Assistant host IP — either via your
-   own DNS (AdGuard Home / Pi-hole / router), or by enabling the add-on's
-   **built-in DNS** (`dns_server: true`) and pointing your clients at the host.
-3. Start the add-on (default `mode: bootstrap`), then **power-cycle the door
-   station once** so it re-provisions: the add-on captures your device's data and
-   **switches to offline automatically** (and stays offline across restarts). A
-   plain Wi-Fi/MQTT reconnect isn't enough — it needs a boot. Then make a test
-   call.
-4. Add the **Golmar Local** integration — it is usually **offered automatically**
-   (the add-on announces itself); otherwise add it via HACS and point it at your
-   Home Assistant host IP + port `8099`.
+You install **two** parts, in this order: the **add-on** (the local cloud) and
+the **integration** (the Home Assistant entities).
+
+1. **Install the add-on.** Use the add-on button above (or Add-on Store → ⋮ →
+   Repositories → add this repo's URL), then install **Golmar Local Cloud**.
+   Don't start it yet.
+2. **Redirect the vendor hostnames** `golmar.qvcloud.net` and
+   `mqttsr1.qvcloud.net` to your **Home Assistant host IP** — via your own DNS
+   (AdGuard Home / Pi-hole / router), or the add-on's built-in DNS
+   (`dns_server: true`).
+3. **For door + video, set `device_password`** in the add-on options to your
+   monitor's **bind code** — the ~8-character code on its QR label, also shown in
+   the Quvii / G2Call+ app under the device details (it is *not* your account
+   password). This single value enables **both** the **Open door** button and the
+   live **camera**. Skip it if you only want the doorbell + snapshot.
+4. **Start the add-on** (default `mode: bootstrap`), then **power-cycle the door
+   station once** (cut its power ~10 s and back). It re-provisions against the
+   add-on, which captures your device's data and **switches to offline by itself**
+   (and stays offline across restarts). A Wi-Fi/MQTT reconnect is *not* enough —
+   it needs a real boot. Make a test call to confirm.
+5. **Add the Golmar Local integration** (HACS / Marketplace button above). It is
+   usually **offered automatically** (the add-on announces itself); otherwise add
+   it and point it at your HA host IP + port `8099`. If you set `device_password`
+   *after* adding it, **reload the integration** so the camera and door button
+   appear.
+
+**What you get** in Home Assistant, all local and cloud-free:
+
+| Entity | What it does |
+|---|---|
+| `event` — doorbell | fires on every call; pair it with HA's doorbell notifications |
+| `image` — snapshot | the caller's photo, fetched on each call |
+| `camera` — live | live video on demand (wakes the monitor while you watch) |
+| `button` — open door | releases the latch with a local command |
+| `binary_sensor` + sensors | call state, mode, reconnect age, device id |
+
+> The **camera** and **open-door** entities appear only when `device_password`
+> is set. Both talk LAN-direct to the monitor and are clean-room reimplementations
+> — no vendor code.
 
 Can't free port 443 on the HA host, or prefer a dedicated LAN IP (e.g. a NAS)?
 Use the standalone deployment: **[standalone/](standalone/README.md)**.
