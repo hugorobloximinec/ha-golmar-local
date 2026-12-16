@@ -64,10 +64,24 @@ Two pieces, in this one repo:
   monitor's own MQTT topics, and the discovery blob + IoT shadow are **captured
   from your device** during a one-time *bootstrap*.
 
+## Install (one click)
+
+Add-on repository (the local-cloud emulator):
+
+[![Open your Home Assistant instance and add this add-on repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsantirguez%2Fha-golmar-local)
+
+Integration, via HACS / the **Marketplace**:
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=santirguez&repository=ha-golmar-local&category=integration)
+
+> These buttons add the repository to your Home Assistant. While the repository
+> is **private**, cloning it needs your GitHub credentials (a token in HACS, and
+> Supervisor access to the repo); it's simplest once the repository is public.
+
 ## Quick start
 
-1. Install the **Golmar Local Cloud** add-on (Add-on Store → ⋮ → Repositories →
-   add this repo's URL → install *Golmar Local Cloud*).
+1. Install the **Golmar Local Cloud** add-on — use the add-on button above, or
+   Add-on Store → ⋮ → Repositories → add this repo's URL → install it.
 2. Point the vendor hostnames at your Home Assistant host IP — either via your
    own DNS (AdGuard Home / Pi-hole / router), or by enabling the add-on's
    **built-in DNS** (`dns_server: true`) and pointing your clients at the host.

@@ -17,9 +17,13 @@ local one, with a doorbell push + snapshot in Home Assistant.
 
 ## 1. Install the add-on
 
-Settings → Add-ons → Add-on Store → ⋮ (top right) → **Repositories** → paste this
-repository's URL → **Add**. Then install **Golmar Local Cloud**. Do **not** start
-it yet.
+One click (adds the add-on repository):
+
+[![Open your Home Assistant instance and add this add-on repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsantirguez%2Fha-golmar-local)
+
+…or manually: Settings → Add-ons → Add-on Store → ⋮ (top right) → **Repositories**
+→ paste this repository's URL → **Add**. Then install **Golmar Local Cloud**. Do
+**not** start it yet.
 
 > **Port 443.** The add-on uses host networking and must bind **443** (the
 > monitor's discovery is HTTPS on the fixed vendor hostname, port 443). If
