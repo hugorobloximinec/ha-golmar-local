@@ -21,6 +21,9 @@ uploads/
 *.png
 !**/brands/**/*.png
 !docs/img/*.png
+# Iconos propios del add-on (no son capturas del dispositivo)
+!golmar-local-cloud/icon.png
+!golmar-local-cloud/logo.png
 # Opciones de ejecución del add-on (pueden llevar rutas/red locales)
 options.json
 /data/

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2bc4de"/>
+      <stop offset="1" stop-color="#0a6cb6"/>
+    </linearGradient>
+  </defs>
+  <!-- background squircle -->
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#bg)"/>
+  <!-- door-station panel -->
+  <rect x="80.6" y="47.4" width="94.7" height="161.3" rx="14" fill="#ffffff"/>
+  <!-- camera lens -->
+  <circle cx="128" cy="69.1" r="8.2" fill="#06446e"/>
+  <!-- screen -->
+  <rect x="98.6" y="87.8" width="58.9" height="36.9" rx="5.6" fill="#06446e"/>
+  <!-- speaker grille -->
+  <rect x="106.2" y="142.3" width="43.5" height="4.6" rx="2.3" fill="#06446e"/>
+  <rect x="106.2" y="151.3" width="43.5" height="4.6" rx="2.3" fill="#06446e"/>
+  <rect x="106.2" y="160.3" width="43.5" height="4.6" rx="2.3" fill="#06446e"/>
+  <!-- call button -->
+  <circle cx="128" cy="185.6" r="11.5" fill="#06446e"/>
+</svg>
