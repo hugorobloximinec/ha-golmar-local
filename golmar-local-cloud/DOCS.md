@@ -10,9 +10,19 @@ for the full picture; this page documents the add-on options only.
 
 ## Before starting
 
-Create DNS rewrites so `golmar.qvcloud.net` and `mqttsr1.qvcloud.net` resolve to
-your Home Assistant host IP. The add-on uses host networking and must be able to
-bind **port 443**.
+Make the monitor's DNS resolve the vendor cloud to your Home Assistant host IP.
+Two ways:
+
+- **Easiest (no AdGuard/Pi-hole):** set `dns_server: true` and point the monitor's
+  DNS (via your router/DHCP) at the Home Assistant host. The add-on then answers
+  the vendor hostnames **and** the cloud object store (AWS S3 / Aliyun OSS, where
+  the doorbell snapshot is uploaded on a call) → this host, and forwards the rest.
+- **Using AdGuard/Pi-hole:** add rewrites so `golmar.qvcloud.net` and
+  `mqttsr1.qvcloud.net` resolve to your host IP. To also receive the call
+  **snapshot**, add a rewrite for your device's object-store host (shown in the
+  captured shadow as `serverHost`, e.g. `<bucket>.s3.<region>.amazonaws.com`).
+
+The add-on uses host networking and must be able to bind **port 443**.
 
 ## Options
 
@@ -20,8 +30,8 @@ bind **port 443**.
 |---|---|---|
 | `mode` | `bootstrap` | `bootstrap` = proxy to the real cloud once and capture your device's discovery + shadow; `offline` = fully local. With `auto_offline` (default on) you can just leave it at `bootstrap`. |
 | `auto_offline` | `true` | Once discovery + shadow + device id are captured, switch to offline automatically and stay offline across restarts (writes a `.captured` marker). |
-| `dns_server` | `false` | Run a built-in DNS that answers the vendor hostnames → this host and forwards the rest. Removes the need for AdGuard/Pi-hole rewrites; point your clients' DNS here. Needs port 53. |
-| `discovery_host` | `golmar.qvcloud.net` | Hostname the monitor uses for TLS discovery. Also where the snapshot is uploaded. |
+| `dns_server` | `false` | Run a built-in DNS that answers the vendor hostnames **and the cloud object store** (AWS S3 / Aliyun OSS, for the call snapshot) → this host, and forwards the rest. Removes the need for AdGuard/Pi-hole rewrites; point your clients' DNS here. Needs port 53. |
+| `discovery_host` | `golmar.qvcloud.net` | Hostname the monitor uses for TLS discovery. |
 | `broker_host` | `mqttsr1.qvcloud.net` | Hostname of the MQTT broker. |
 | `upstream_dns` | `1.1.1.1` | Resolver used **only in bootstrap** to reach the real cloud despite your local DNS rewrite. |
 | `oem` | (empty) | Optional OEM string for the P2P video wake. Leave empty unless live video needs it. |

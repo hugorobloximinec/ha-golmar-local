@@ -21,7 +21,8 @@ if [ ! -f "${CERT}" ] || [ ! -f "${KEY}" ]; then
     bashio::log.info "Generating self-signed TLS certificate (first run)..."
     openssl req -x509 -newkey rsa:2048 -nodes \
         -keyout "${KEY}" -out "${CERT}" -days 3650 \
-        -subj "/CN=${DHOST:-golmar.qvcloud.net}" >/dev/null 2>&1
+        -subj "/CN=${DHOST:-golmar.qvcloud.net}" \
+        -addext "subjectAltName=DNS:${DHOST:-golmar.qvcloud.net},DNS:${BHOST:-mqttsr1.qvcloud.net},DNS:*.qvcloud.net,DNS:*.amazonaws.com,DNS:*.aliyuncs.com" >/dev/null 2>&1
 fi
 
 # Preflight: warn clearly if a required port is already taken on the host.
@@ -40,13 +41,20 @@ if bashio::config.true 'dns_server'; then
     if port_busy 53; then
         bashio::log.warning "dns_server is on but port 53 is busy; skipping the DNS server."
     else
-        bashio::log.info "Starting built-in DNS: ${DHOST} and ${BHOST} -> ${HOSTIP}"
+        bashio::log.info "Starting built-in DNS: ${DHOST}, ${BHOST} and the cloud object store -> ${HOSTIP}"
         cat > /etc/dnsmasq.conf <<EOF
 no-resolv
 no-hosts
 server=${UPSTREAM:-1.1.1.1}
 address=/${DHOST}/${HOSTIP}
 address=/${BHOST}/${HOSTIP}
+# On a call the monitor uploads the doorbell snapshot over HTTPS to the vendor's
+# cloud object store (AWS S3 in the EU region, Aliyun OSS in CN). Point those at
+# us too so the photo reaches the built-in fake-S3 with no AdGuard/Pi-hole
+# rewrite. Safe: the monitor is a dedicated device that only ever talks to its
+# own vendor cloud, so catching all of amazonaws.com / aliyuncs.com is fine.
+address=/amazonaws.com/${HOSTIP}
+address=/aliyuncs.com/${HOSTIP}
 EOF
         dnsmasq --conf-file=/etc/dnsmasq.conf --keep-in-foreground &
     fi
