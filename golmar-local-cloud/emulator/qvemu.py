@@ -1235,13 +1235,19 @@ def handle_stream(c):
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts"]
         if audio_on:
             aud_r, aud_w = os.pipe()
-            # wallclock timestamps on both live inputs keep audio and video aligned
-            cmd += ["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "512",
-                    "-f", "h264", "-i", "pipe:0",
-                    "-use_wallclock_as_timestamps", "1", "-thread_queue_size", "512",
-                    "-f", "alaw", "-ar", "8000", "-ac", "1", "-i", f"pipe:{aud_r}",
+            # Clean, monotonic timestamps: assign the video PTS from a nominal
+            # framerate (+genpts) exactly like the working video-only path, and
+            # let the A-law input carry its own sample-clock PTS. Do NOT use
+            # -use_wallclock_as_timestamps: on a copied H.264 stream it yields
+            # non-monotonic DTS that HA's HLS remuxer rejects ("Error muxing
+            # stream (Invalid argument)") so the live view never starts.
+            # -max_interleave_delta 0 keeps the muxer from stalling on the two
+            # differently-paced live inputs.
+            cmd += ["-thread_queue_size", "512", "-f", "h264", "-framerate", "20", "-i", "pipe:0",
+                    "-thread_queue_size", "512", "-f", "alaw", "-ar", "8000", "-ac", "1",
+                    "-i", f"pipe:{aud_r}",
                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                    "-c:a", "aac", "-b:a", "64k", "-ar", "8000"]
+                    "-c:a", "aac", "-b:a", "64k", "-ar", "8000", "-max_interleave_delta", "0"]
         else:
             cmd += ["-f", "h264", "-framerate", "20", "-i", "pipe:0", "-c", "copy"]
         cmd += ["-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "pipe:1"]

@@ -1,6 +1,6 @@
 # Home Assistant add-on manifest
 name: Golmar Local Cloud
-version: "0.4.2"
+version: "0.4.3"
 slug: golmar_local_cloud
 description: >-
   Local emulator of the Golmar/Quvii cloud so an ART4HW / G2Call+ video
