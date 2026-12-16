@@ -1,8 +1,8 @@
 # Golmar Local Cloud (add-on)
 
 Local emulator of the Golmar/Quvii cloud for a door station you own. See the
-repository [README](https://github.com/USER/ha-golmar-local) and
-[setup guide](https://github.com/USER/ha-golmar-local/blob/main/docs/SETUP.md)
+repository [README](https://github.com/santirguez/ha-golmar-local) and
+[setup guide](https://github.com/santirguez/ha-golmar-local/blob/main/docs/SETUP.md)
 for the full picture; this page documents the add-on options only.
 
 > Not affiliated with Golmar/Quvii. Ships no device data. Use only with your own

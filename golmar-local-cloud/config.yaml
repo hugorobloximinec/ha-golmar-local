@@ -5,7 +5,7 @@ slug: golmar_local_cloud
 description: >-
   Local emulator of the Golmar/Quvii cloud so an ART4HW / G2Call+ video
   door station keeps working fully offline. Not affiliated with Golmar/Quvii.
-url: https://github.com/USER/ha-golmar-local
+url: https://github.com/santirguez/ha-golmar-local
 arch:
   - aarch64
   - amd64
