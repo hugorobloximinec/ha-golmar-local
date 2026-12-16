@@ -68,13 +68,18 @@ Two pieces, in this one repo:
 
 1. Install the **Golmar Local Cloud** add-on (Add-on Store → ⋮ → Repositories →
    add this repo's URL → install *Golmar Local Cloud*).
-2. Point your network DNS so the vendor hostnames resolve to your Home Assistant
-   host IP (AdGuard Home / Pi-hole / router rewrites). See
-   [docs/SETUP.md](docs/SETUP.md).
-3. Run the add-on in **`bootstrap`** mode once, make a test call to capture the
-   snapshot/alarm path, then switch it to **`offline`**.
-4. Add the **Golmar Local** integration (HACS → custom repository → this repo →
-   install → add the integration, pointing it at the add-on host and port 8099).
+2. Point the vendor hostnames at your Home Assistant host IP — either via your
+   own DNS (AdGuard Home / Pi-hole / router), or by enabling the add-on's
+   **built-in DNS** (`dns_server: true`) and pointing your clients at the host.
+3. Start the add-on (default `mode: bootstrap`) and make one test call. It
+   captures your device's data and **switches to offline automatically** (and
+   stays offline across restarts).
+4. Add the **Golmar Local** integration — it is usually **offered automatically**
+   (the add-on announces itself); otherwise add it via HACS and point it at the
+   add-on host + port 8099.
+
+Can't free port 443 on the HA host, or prefer a dedicated LAN IP (e.g. a NAS)?
+Use the standalone deployment: **[standalone/](standalone/README.md)**.
 
 Full, step-by-step instructions: **[docs/SETUP.md](docs/SETUP.md)**.
 

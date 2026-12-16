@@ -18,18 +18,28 @@ init: false
 # The monitor connects to fixed cloud hostnames on 443/MQTT; host networking lets
 # the add-on answer on the host IP that your DNS rewrite points those hostnames to.
 host_network: true
+# Push a discovery message so the golmar_local integration is offered automatically.
+hassio_api: true
+discovery:
+  - golmar_local
 ports:
   443/tcp: 443
   1882/tcp: 1882
   1884/tcp: 1884
   8099/tcp: 8099
+  53/tcp: 53
+  53/udp: 53
 ports_description:
   443/tcp: TLS discovery (the monitor's /mst/query)
   1882/tcp: MQTT broker (TLS)
   1884/tcp: MQTT broker (TLS, alt)
   8099/tcp: HTTP control API for the Home Assistant integration
+  53/tcp: Built-in DNS (only if dns_server is enabled)
+  53/udp: Built-in DNS (only if dns_server is enabled)
 options:
-  mode: offline
+  mode: bootstrap
+  auto_offline: true
+  dns_server: false
   discovery_host: golmar.qvcloud.net
   broker_host: mqttsr1.qvcloud.net
   upstream_dns: "1.1.1.1"
@@ -42,6 +52,8 @@ options:
   verbose: false
 schema:
   mode: list(bootstrap|offline)
+  auto_offline: bool
+  dns_server: bool
   discovery_host: str
   broker_host: str
   upstream_dns: str

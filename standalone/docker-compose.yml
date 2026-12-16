@@ -1,0 +1,44 @@
+# Standalone deployment (no Home Assistant add-on needed).
+# Run from the repository root:
+#   docker compose -f standalone/docker-compose.yml up -d --build
+#
+# Two networking options below. Pick ONE.
+
+services:
+  golmar-local-cloud:
+    build:
+      context: ..
+      dockerfile: standalone/Dockerfile
+    container_name: golmar-local-cloud
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    environment:
+      MODE: bootstrap          # self-switches to offline once captured
+      AUTO_OFFLINE: "true"
+      DNS_SERVER: "false"      # set "true" to run the built-in DNS (needs port 53)
+      DISCOVERY_HOST: golmar.qvcloud.net
+      BROKER_HOST: mqttsr1.qvcloud.net
+      UPSTREAM_DNS: "1.1.1.1"
+      # SERVER_IP: ""          # force the IP advertised for P2P video wake
+
+    # --- Option A: host networking (simplest). Needs port 443 free on the host. ---
+    network_mode: host
+
+    # --- Option B: dedicated LAN IP via macvlan (like running it on a NAS). ---
+    # Gives the emulator its own IP so port 443 never clashes with anything else.
+    # Comment out `network_mode: host` above, uncomment the block below and the
+    # top-level `networks:` section, and point your DNS rewrites at this IP.
+    # networks:
+    #   golmarlan:
+    #     ipv4_address: 192.168.1.50
+
+# networks:
+#   golmarlan:
+#     driver: macvlan
+#     driver_opts:
+#       parent: eth0            # your LAN interface
+#     ipam:
+#       config:
+#         - subnet: 192.168.1.0/24
+#           gateway: 192.168.1.1

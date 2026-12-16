@@ -76,6 +76,8 @@ def opt(key, default=None, cast=None):
 
 
 MODE = str(opt("mode", "offline")).lower()           # bootstrap | offline
+AUTO_OFFLINE = bool(opt("auto_offline", True))        # flip to offline once captured
+DNS_SERVER = bool(opt("dns_server", False))           # handled by run.sh; reported in /status
 DISCOVERY_HOST = opt("discovery_host", "golmar.qvcloud.net")
 BROKER_HOST = opt("broker_host", "mqttsr1.qvcloud.net")
 UPSTREAM_DNS = opt("upstream_dns", "1.1.1.1")         # to reach the real cloud in bootstrap
@@ -99,6 +101,12 @@ DISC_FILE = os.path.join(DATA, "discovery_cache.bin")
 SHADOW_FILE = os.path.join(DATA, "iot_responses.json")
 DEVICE_FILE = os.path.join(DATA, "device.json")
 WAKE_FILE = os.path.join(DATA, "wake_now")
+CAPTURED_FILE = os.path.join(DATA, ".captured")  # marker: bootstrap finished, stay offline
+
+# Effective mode at runtime. Starts as configured; bootstrap flips it to offline
+# (if auto_offline) once the discovery blob + shadow + device id are captured, so
+# the device is never contacted again - including across restarts (marker file).
+_runtime_mode = MODE
 
 SERVER_PORT = 32100  # our (unanswered) P2P port; forcing a failed p2p frees the LAN media slot
 
@@ -230,6 +238,7 @@ def learn_devid(topic):
         _device["devid"] = cand
         _save_device()
         log(f"learned device id from topic {topic!r}")
+        _maybe_complete_bootstrap()
 
 
 # --------------------------------------------------------------------------- #
@@ -618,7 +627,7 @@ def _fetch_real_discovery(method, path, body):
 def discovery_response(method, path, body):
     with _disc_lock:
         fresh = _disc_cache["body"] and (time.time() - _disc_cache["ts"] < 3600)
-        if not fresh and MODE == "bootstrap":
+        if not fresh and _runtime_mode == "bootstrap":
             try:
                 rb = _fetch_real_discovery(method, path, body)
                 if rb and b"server" in rb:
@@ -630,6 +639,7 @@ def discovery_response(method, path, body):
                     except Exception:
                         pass
                     log("discovery captured from real cloud and cached")
+                    _maybe_complete_bootstrap()
             except Exception as e:
                 log(f"discovery real fetch failed: {e!r}")
         rbody = _disc_cache["body"] or b"{}"
@@ -642,6 +652,23 @@ def discovery_response(method, path, body):
     except Exception:
         pass
     return rbody
+
+
+def _maybe_complete_bootstrap():
+    """Once bootstrap has everything, switch to offline for good (and persist)."""
+    global _runtime_mode
+    if _runtime_mode != "bootstrap" or not AUTO_OFFLINE:
+        return
+    if _disc_cache["body"] and _load_shadow_reply() and devid():
+        _runtime_mode = "offline"
+        try:
+            with open(CAPTURED_FILE, "w") as f:
+                f.write(str(int(time.time())))
+        except Exception:
+            pass
+        log("BOOTSTRAP COMPLETE: discovery + shadow + device id captured. Now "
+            "serving OFFLINE (no more real-cloud contact), and it stays offline "
+            "across restarts. You can leave mode=bootstrap.")
 
 
 def handle_https(raw, addr):
@@ -870,6 +897,7 @@ def _capture_shadow(payload):
         with open(SHADOW_FILE, "w") as f:
             json.dump({"shadow_reply": obj}, f, ensure_ascii=False)
         log("shadow captured from real cloud (serverHost rewritten to us)")
+        _maybe_complete_bootstrap()
     except Exception as e:
         log(f"shadow capture save failed: {e!r}")
 
@@ -949,7 +977,7 @@ def handle_mqtt_proxy(raw, addr):
 
 
 def handle_mqtt(raw, addr):
-    if MODE == "bootstrap":
+    if _runtime_mode == "bootstrap":
         return handle_mqtt_proxy(raw, addr)
     return handle_mqtt_fake(raw, addr)
 
@@ -998,7 +1026,9 @@ def control_http(port=8099):
                 except Exception:
                     _http_reply(c, "404 Not Found")
             elif "/status" in first:
-                st = {"mode": MODE, "devid": devid(), "ring": ring_active(),
+                st = {"mode": _runtime_mode, "configured_mode": MODE,
+                      "auto_offline": AUTO_OFFLINE, "dns_server": DNS_SERVER,
+                      "devid": devid(), "ring": ring_active(),
                       "reconnect_age": int(time.time() - _last_reconnect) if _last_reconnect else 99999,
                       "have_shadow": bool(_load_shadow_reply()),
                       "have_discovery": bool(_disc_cache["body"]),
@@ -1029,10 +1059,39 @@ def wake_watcher():
 
 
 # --------------------------------------------------------------------------- #
+def _announce_discovery():
+    """Tell the Supervisor about us so the golmar_local integration is offered
+    automatically (no manual host/port). No-op outside a Supervisor add-on."""
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return
+    import urllib.request
+    payload = json.dumps(
+        {"service": "golmar_local", "config": {"host": SERVER_IP, "port": 8099}}
+    ).encode()
+    req = urllib.request.Request(
+        "http://supervisor/discovery",
+        data=payload,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        urllib.request.urlopen(req, timeout=5)
+        log("announced discovery to Supervisor (integration offered automatically)")
+    except Exception as e:
+        log(f"discovery announce skipped: {e!r}")
+
+
 def serve(port, handler):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("0.0.0.0", port))
+    try:
+        s.bind(("0.0.0.0", port))
+    except OSError as e:
+        log(f"FATAL: cannot bind port {port} ({e}). Something else is using it. "
+            "Port 443 must be free on this host (the device hard-codes it). Free "
+            "it, or run the emulator on a dedicated IP (see standalone/).")
+        raise
     s.listen(16)
     log(f"listening on 0.0.0.0:{port}")
     while True:
@@ -1041,13 +1100,18 @@ def serve(port, handler):
 
 
 def main():
+    global _runtime_mode
     os.makedirs(DATA, exist_ok=True)
+    if MODE == "bootstrap" and AUTO_OFFLINE and os.path.exists(CAPTURED_FILE):
+        _runtime_mode = "offline"
     log("=== golmar-local-cloud emulator started ===")
-    log(f"mode={MODE} devid={devid() or '(not learned yet)'} server_ip={SERVER_IP} "
-        f"discovery_host={DISCOVERY_HOST} broker_host={BROKER_HOST}")
-    if MODE == "bootstrap":
-        log("BOOTSTRAP: proxying to the real cloud and capturing discovery+shadow. "
-            "Make one test call, then switch mode to 'offline'.")
+    log(f"mode={_runtime_mode} (configured={MODE}) devid={devid() or '(not learned yet)'} "
+        f"server_ip={SERVER_IP} discovery_host={DISCOVERY_HOST} broker_host={BROKER_HOST}")
+    if _runtime_mode == "bootstrap":
+        log("BOOTSTRAP: proxying to the real cloud to capture discovery+shadow. "
+            "Reconnect the monitor and make one test call; capture then completes "
+            "and it switches to OFFLINE automatically.")
+    _announce_discovery()
     threading.Thread(target=wake_watcher, daemon=True).start()
     threading.Thread(target=control_http, daemon=True).start()
     threading.Thread(target=serve, args=(1884, handle_mqtt), daemon=True).start()

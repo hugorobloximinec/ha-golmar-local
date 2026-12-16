@@ -25,7 +25,9 @@ it yet.
 > monitor's discovery is HTTPS on the fixed vendor hostname, port 443). If
 > another add-on already uses 443 (e.g. an NGINX/SSL proxy) you must free it or
 > run this on a host where 443 is available. MQTT and the snapshot upload use
-> ports the emulator controls, so only 443 is a hard requirement.
+> ports the emulator controls, so only 443 is a hard requirement. **If you can't
+> free 443**, run the emulator on a dedicated LAN IP with the standalone
+> deployment instead — see [`standalone/`](../standalone/README.md).
 
 ## 2. DNS rewrites
 
@@ -44,14 +46,19 @@ from your router/DHCP pointing at AdGuard/Pi-hole).
 > You do **not** need to redirect the app/login hostnames (`r1-*-sec`,
 > `oauth2r*`, `tdkopenapir*`, …). The *monitor* only uses the two above.
 
+> **No AdGuard/Pi-hole?** Enable the add-on's **built-in DNS** instead: set
+> `dns_server: true`. The add-on then answers those two hostnames → itself and
+> forwards everything else. Point your router's (or just the monitor's) DNS at
+> the Home Assistant host, and skip the manual rewrites above. (Needs port 53.)
+
 ## 3. Bootstrap (one time): capture your device's data
 
 The emulator ships empty. Bootstrap captures *your* device's discovery blob and
 IoT shadow by proxying to the real cloud once.
 
-1. Add-on → **Configuration** → set `mode: bootstrap`. Leave the rest at
-   defaults (`upstream_dns: 1.1.1.1` lets the add-on reach the real cloud even
-   though your DNS now points the vendor hostnames at the add-on).
+1. Leave `mode: bootstrap` (the default) and `auto_offline: true`. The default
+   `upstream_dns: 1.1.1.1` lets the add-on reach the real cloud even though your
+   DNS now points the vendor hostnames at the add-on.
 2. **Start** the add-on and open its **Log**.
 3. Reconnect the monitor so it re-provisions: on the monitor, toggle its Wi-Fi
    off/on (or briefly power-cycle it). Watch the log for:
@@ -60,26 +67,31 @@ IoT shadow by proxying to the real cloud once.
    - `shadow captured from real cloud (serverHost rewritten to us)`
 4. **Make one test call** from the street panel. The snapshot upload path gets
    exercised and you should see `DOORBELL CALL detected` and `snapshot saved`.
-5. Check it captured everything: open `http://<HA-IP>:8099/status` — you want
-   `"have_discovery": true`, `"have_shadow": true` and a non-empty `"devid"`.
+5. When all three are captured you'll see `BOOTSTRAP COMPLETE … Now serving
+   OFFLINE`. Confirm at `http://<HA-IP>:8099/status`: `"mode": "offline"`,
+   `"have_discovery": true`, `"have_shadow": true`, a non-empty `"devid"`.
 
-## 4. Go offline (the normal running mode)
+## 4. Offline is automatic
 
-1. Add-on → Configuration → set `mode: offline`.
-2. **Restart** the add-on.
-3. The monitor's connection drops on restart and re-links within ~10 s to a few
-   minutes. Confirm with `http://<HA-IP>:8099/status`:
-   `"mode": "offline"` and `"reconnect_age"` a small, growing number.
+With `auto_offline` on, the add-on switches to offline by itself the moment
+bootstrap captures everything, and **stays offline across restarts** (it writes a
+`.captured` marker) — you can leave `mode: bootstrap`. From then on it never
+contacts the internet.
 
-From now on the add-on never contacts the internet. The captured discovery +
-shadow live only in `/data` (git-ignored). Keep a backup of that folder.
+> If you turn `auto_offline` off, switch it yourself: set `mode: offline` and
+> restart the add-on.
+
+The captured discovery + shadow live only in `/data` (git-ignored). Keep a backup
+of that folder.
 
 ## 5. Home Assistant entities (the `golmar_local` integration)
 
 Install the integration via **HACS** (Custom repositories → add this repo as an
-*Integration* → install → restart), then **Settings → Devices & services → Add
-integration → Golmar Local** and enter the add-on host (usually your Home
-Assistant host) and port `8099`. It adds, with no YAML:
+*Integration* → install → restart). The add-on announces itself, so **Golmar
+Local** is usually **offered automatically** under Settings → Devices & services
+(just confirm). If not, add it manually (**Add integration → Golmar Local**) and
+enter the add-on host (usually your Home Assistant host) and port `8099`. It adds,
+with no YAML:
 
 - an **event** entity for the doorbell (fires on a call) — pair it with HA's
   native doorbell notifications,

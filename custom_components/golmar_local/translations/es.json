@@ -12,13 +12,18 @@
           "host": "Host donde escucha el add-on (normalmente tu propio Home Assistant).",
           "port": "Puerto de la API de control (por defecto 8099)."
         }
+      },
+      "hassio_confirm": {
+        "title": "Golmar Local",
+        "description": "¿Configurar el add-on Golmar Local Cloud detectado en tu sistema?"
       }
     },
     "error": {
       "cannot_connect": "No se pudo contactar con la API del add-on. Revisa host/puerto y que el add-on esté en marcha."
     },
     "abort": {
-      "already_configured": "Este dispositivo ya está configurado."
+      "already_configured": "Este dispositivo ya está configurado.",
+      "cannot_connect": "No se pudo contactar con la API de control del add-on."
     }
   },
   "options": {
@@ -32,21 +37,35 @@
   },
   "entity": {
     "binary_sensor": {
-      "call": { "name": "Llamada" }
+      "call": {
+        "name": "Llamada"
+      }
     },
     "event": {
-      "doorbell": { "name": "Timbre" }
+      "doorbell": {
+        "name": "Timbre"
+      }
     },
     "image": {
-      "snapshot": { "name": "Foto" }
+      "snapshot": {
+        "name": "Foto"
+      }
     },
     "button": {
-      "wake": { "name": "Despertar vídeo" }
+      "wake": {
+        "name": "Despertar vídeo"
+      }
     },
     "sensor": {
-      "reconnect_age": { "name": "Edad de reconexión MQTT" },
-      "mode": { "name": "Modo" },
-      "devid": { "name": "ID del dispositivo" }
+      "reconnect_age": {
+        "name": "Edad de reconexión MQTT"
+      },
+      "mode": {
+        "name": "Modo"
+      },
+      "devid": {
+        "name": "ID del dispositivo"
+      }
     }
   }
 }

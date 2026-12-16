@@ -14,6 +14,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .const import (
     CONF_HOST,
@@ -39,6 +40,35 @@ class GolmarConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Golmar Local."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        self._discovered: dict[str, Any] = {}
+
+    async def async_step_hassio(
+        self, discovery_info: HassioServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle discovery pushed by the Golmar Local Cloud add-on."""
+        cfg = discovery_info.config or {}
+        host = cfg.get("host")
+        port = cfg.get("port", DEFAULT_PORT)
+        if not host:
+            return self.async_abort(reason="cannot_connect")
+        try:
+            data = await _probe(self.hass, host, port)
+        except Exception:  # noqa: BLE001
+            return self.async_abort(reason="cannot_connect")
+        await self.async_set_unique_id(str(data.get("devid") or f"{host}:{port}"))
+        self._abort_if_unique_id_configured()
+        self._discovered = {CONF_HOST: host, CONF_PORT: port}
+        self.context["title_placeholders"] = {"name": "Golmar Local"}
+        return await self.async_step_hassio_confirm()
+
+    async def async_step_hassio_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(title="Golmar Local", data=self._discovered)
+        return self.async_show_form(step_id="hassio_confirm")
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

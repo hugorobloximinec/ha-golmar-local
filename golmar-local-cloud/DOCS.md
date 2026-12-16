@@ -18,7 +18,9 @@ bind **port 443**.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `mode` | `offline` | `bootstrap` = proxy to the real cloud once and capture your device's discovery + shadow; `offline` = fully local, normal running mode. |
+| `mode` | `bootstrap` | `bootstrap` = proxy to the real cloud once and capture your device's discovery + shadow; `offline` = fully local. With `auto_offline` (default on) you can just leave it at `bootstrap`. |
+| `auto_offline` | `true` | Once discovery + shadow + device id are captured, switch to offline automatically and stay offline across restarts (writes a `.captured` marker). |
+| `dns_server` | `false` | Run a built-in DNS that answers the vendor hostnames → this host and forwards the rest. Removes the need for AdGuard/Pi-hole rewrites; point your clients' DNS here. Needs port 53. |
 | `discovery_host` | `golmar.qvcloud.net` | Hostname the monitor uses for TLS discovery. Also where the snapshot is uploaded. |
 | `broker_host` | `mqttsr1.qvcloud.net` | Hostname of the MQTT broker. |
 | `upstream_dns` | `1.1.1.1` | Resolver used **only in bootstrap** to reach the real cloud despite your local DNS rewrite. |
@@ -32,10 +34,14 @@ bind **port 443**.
 
 ## Typical flow
 
-1. `mode: bootstrap`, start, reconnect the monitor's Wi-Fi, make one test call.
-2. Verify at `http://<HA-IP>:8099/status` that `have_discovery`, `have_shadow`
-   are `true` and `devid` is set.
-3. `mode: offline`, restart. Done — no more internet contact.
+1. Leave `mode: bootstrap` (default), start, reconnect the monitor's Wi-Fi, make
+   one test call.
+2. Capture completes and it switches to **offline by itself** (see the log). Check
+   `http://<HA-IP>:8099/status`: `mode` is `offline`, `have_discovery` and
+   `have_shadow` are `true`, `devid` is set. No more internet contact.
+
+The add-on announces itself, so the **Golmar Local** integration is usually
+offered automatically under Settings → Devices & services (no manual host/port).
 
 ## Control API (port 8099)
 
