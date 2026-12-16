@@ -74,9 +74,8 @@ Integration, via HACS / the **Marketplace**:
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=santirguez&repository=ha-golmar-local&category=integration)
 
-> These buttons add the repository to your Home Assistant. While the repository
-> is **private**, cloning it needs your GitHub credentials (a token in HACS, and
-> Supervisor access to the repo); it's simplest once the repository is public.
+> These buttons open your Home Assistant and pre-fill the repository; just
+> confirm, then install the add-on / add the integration from there.
 
 ## Quick start
 
