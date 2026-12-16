@@ -17,8 +17,10 @@ Wire summary (all little-endian; AES-256-CBC, IV = b"0"*16, key = stream key):
   * reply   : command packet type in {1,12,13,17,0xAA}; raw[11]==0 => accepted.
   * media   : packet types 0xA0..0xA3; first 32 bytes AES-encrypted, remainder is
               plaintext. Concatenated media bytes carry 20-byte "cpacket" frames
-              (b"\\x00\\x00\\x01" + type 0xE0..0xEA + uint32 length at [4:8]); each
-              frame body is Annex-B H.264 (video) or G.711 (audio, skipped here).
+              (b"\\x00\\x00\\x01" + marker 0xE0..0xEA + uint32 length at [4:8]); each
+              frame body is Annex-B H.264 (video, markers 0xE0/E1/E9/EA; width at
+              [0x10:0x12], height at [0x12:0x14]) or raw G.711 A-law (audio, marker
+              0xE3; mono, sample rate at [0x10:0x12], observed 8000 Hz).
 
 Requires the `cryptography` package for AES; the rest is the standard library.
 """
@@ -41,6 +43,7 @@ _SETUP = bytes([0xA9] + [0] * 31)
 _CP_HEADER_LEN = 0x14
 _PLAY_REPLY_TYPES = {1, 12, 13, 17, 0xAA}
 _MEDIA_TYPES = {0xA0, 0xA1, 0xA2, 0xA3}
+_CP_AUDIO_MARKER = 0xE3  # G.711 A-law frames; video markers are 0xE0/E1/E9/EA
 
 
 def _aes():
@@ -152,43 +155,50 @@ def _recv_exact(sock: socket.socket, n: int, deadline: float) -> bytes:
     return bytes(buf)
 
 
-def _iter_video_frames(buf: bytearray) -> Iterable[bytes]:
-    """Yield Annex-B H.264 bodies for each complete video cpacket in buf, then
-    delete the consumed bytes from buf (keeping any trailing partial frame)."""
+def _iter_media_frames(buf: bytearray) -> Iterable[tuple[str, bytes]]:
+    """Yield (kind, body) for each complete cpacket in buf, where kind is
+    "video" (Annex-B H.264) or "audio" (raw G.711 A-law), then delete the
+    consumed bytes from buf (keeping any trailing partial frame)."""
     off = 0
     while off + _CP_HEADER_LEN <= len(buf):
         if buf[off : off + 3] != b"\x00\x00\x01" or not (0xE0 <= buf[off + 3] <= 0xEA):
             off += 1  # resync on noise
             continue
+        marker = buf[off + 3]
         frame_len = int.from_bytes(buf[off + 4 : off + 8], "little")
         total = frame_len + _CP_HEADER_LEN
         if frame_len <= 0 or off + total > len(buf):
             break  # wait for the rest of this frame
-        width = int.from_bytes(buf[off + 16 : off + 18], "little")
-        height = int.from_bytes(buf[off + 18 : off + 20], "little")
         payload = bytes(buf[off + _CP_HEADER_LEN : off + total])
-        if 0 < width <= 4096 and 0 < height <= 2160:  # video only; skip audio frames
-            yield payload
+        if marker == _CP_AUDIO_MARKER:
+            yield ("audio", payload)
+        else:
+            width = int.from_bytes(buf[off + 0x10 : off + 0x12], "little")
+            height = int.from_bytes(buf[off + 0x12 : off + 0x14], "little")
+            if 0 < width <= 4096 and 0 < height <= 2160:  # a real video frame
+                yield ("video", payload)
         off += total
     if off:
         del buf[:off]
 
 
-def stream_h264(
+def stream_media(
     host: str,
     device_password: str,
     stream_key: str,
     *,
     channel: int = 1,
     stream: int = 2,
-    on_data: Callable[[bytes], None],
+    on_video: Callable[[bytes], None],
+    on_audio: Optional[Callable[[bytes], None]] = None,
     should_stop: Callable[[], bool],
     keepalive_interval: float = 8.0,
     connect_timeout: float = 4.0,
     read_timeout: float = 6.0,
 ) -> str:
-    """Open one LAN live session and push Annex-B H.264 to on_data until
-    should_stop() is true, the peer closes, or playback is rejected.
+    """Open one LAN live session and push Annex-B H.264 to on_video (and, when
+    on_audio is given, raw G.711 A-law to on_audio) until should_stop() is true,
+    the peer closes, or playback is rejected.
 
     Returns a short reason string describing why it stopped.
     """
@@ -229,8 +239,11 @@ def stream_h264(
             elif is_media:
                 data = (_dec(payload[:cps], key) + payload[cps:]) if cps else payload
                 buf += data
-                for frame in _iter_video_frames(buf):
-                    on_data(frame)
+                for kind, frame in _iter_media_frames(buf):
+                    if kind == "video":
+                        on_video(frame)
+                    elif on_audio is not None:
+                        on_audio(frame)
             now = time.time()
             if accepted and keepalive_interval and now - last_keepalive >= keepalive_interval:
                 try:

@@ -103,6 +103,7 @@ DOOR_PW_SHA256 = bool(opt("door_password_sha256", True))
 VIDEO_CHANNEL = int(opt("video_channel", 1) or 1)
 VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF)
 STREAM_PORT = int(opt("stream_port", 34567) or 34567)
+VIDEO_AUDIO = bool(opt("video_audio", True))          # mux the monitor's G.711 audio
 
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
@@ -1175,10 +1176,12 @@ def handle_stream(c):
 
     Wakes the monitor, reads a fresh per-session stream key from it over the
     local CGI, opens one LAN session with the clean-room client (qvvideo) and
-    muxes the H.264 into MPEG-TS with ffmpeg, streaming until the viewer leaves.
-    One viewer at a time: the monitor has a single media slot."""
+    muxes the H.264 (plus the monitor's G.711 A-law audio, transcoded to AAC
+    when video_audio is on) into MPEG-TS with ffmpeg, streaming until the viewer
+    leaves. One viewer at a time: the monitor has a single media slot."""
     global _wake_until
     import subprocess
+    import os
     if not DEVICE_PASSWORD:
         _http_reply(c, "503 Service Unavailable", b"device_password not set\n")
         return
@@ -1215,24 +1218,53 @@ def handle_stream(c):
         if not key:
             _http_reply(c, "502 Bad Gateway", b"could not read stream key\n")
             return
+        audio_on = VIDEO_AUDIO
+        aud_w = None
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts"]
+        if audio_on:
+            aud_r, aud_w = os.pipe()
+            # wallclock timestamps on both live inputs keep audio and video aligned
+            cmd += ["-use_wallclock_as_timestamps", "1", "-f", "h264", "-i", "pipe:0",
+                    "-use_wallclock_as_timestamps", "1", "-f", "alaw", "-ar", "8000",
+                    "-ac", "1", "-i", f"pipe:{aud_r}",
+                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "64k", "-ar", "8000"]
+        else:
+            cmd += ["-f", "h264", "-framerate", "20", "-i", "pipe:0", "-c", "copy"]
+        cmd += ["-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "pipe:1"]
         ff = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts",
-             "-f", "h264", "-framerate", "20", "-i", "pipe:0",
-             "-c", "copy", "-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "pipe:1"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, pass_fds=(aud_r,) if audio_on else ())
+        if audio_on:
+            os.close(aud_r)  # the child owns the read end now
+            # prime a little A-law silence (0xD5) so ffmpeg can start the audio
+            # stream immediately even if the first real frame is a moment away
+            try:
+                os.write(aud_w, b"\xd5" * 1600)  # ~200 ms at 8 kHz
+            except OSError:
+                pass
         c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
                   b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
 
         def feed():
-            def on_data(b):
+            def on_video(b):
                 if stop["v"]:
                     raise OSError("stopped")
                 ff.stdin.write(b)
+
+            def on_audio(b):
+                if stop["v"] or aud_w is None:
+                    return
+                try:
+                    os.write(aud_w, b)
+                except OSError:
+                    pass
             try:
-                reason = qvvideo.stream_h264(
+                reason = qvvideo.stream_media(
                     host, DEVICE_PASSWORD, key,
                     channel=VIDEO_CHANNEL, stream=VIDEO_STREAM,
-                    on_data=on_data, should_stop=lambda: stop["v"])
+                    on_video=on_video, on_audio=on_audio if audio_on else None,
+                    should_stop=lambda: stop["v"])
                 log(f"*** STREAM session ended: {reason} ***")
             except Exception as e:
                 vlog(f"stream feed stopped: {e!r}")
@@ -1242,6 +1274,11 @@ def handle_stream(c):
                     ff.stdin.close()
                 except Exception:
                     pass
+                if aud_w is not None:
+                    try:
+                        os.close(aud_w)
+                    except Exception:
+                        pass
 
         threading.Thread(target=feed, daemon=True).start()
         while not stop["v"]:
