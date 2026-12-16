@@ -1,0 +1,54 @@
+# Home Assistant add-on manifest
+name: Golmar Local Cloud
+version: "0.1.0"
+slug: golmar_local_cloud
+description: >-
+  Local emulator of the Golmar/Quvii cloud so an ART4HW / G2Call+ video
+  door station keeps working fully offline. Not affiliated with Golmar/Quvii.
+url: https://github.com/USER/ha-golmar-local
+arch:
+  - aarch64
+  - amd64
+  - armv7
+  - armhf
+  - i386
+startup: application
+boot: auto
+init: false
+# The monitor connects to fixed cloud hostnames on 443/MQTT; host networking lets
+# the add-on answer on the host IP that your DNS rewrite points those hostnames to.
+host_network: true
+ports:
+  443/tcp: 443
+  1882/tcp: 1882
+  1884/tcp: 1884
+  8099/tcp: 8099
+ports_description:
+  443/tcp: TLS discovery (the monitor's /mst/query)
+  1882/tcp: MQTT broker (TLS)
+  1884/tcp: MQTT broker (TLS, alt)
+  8099/tcp: HTTP control API for the Home Assistant integration
+options:
+  mode: offline
+  discovery_host: golmar.qvcloud.net
+  broker_host: mqttsr1.qvcloud.net
+  upstream_dns: "1.1.1.1"
+  oem: ""
+  server_ip: ""
+  force_query_delay_ms: 15000
+  ring_seconds: 30
+  wake_seconds: 90
+  puback: true
+  verbose: false
+schema:
+  mode: list(bootstrap|offline)
+  discovery_host: str
+  broker_host: str
+  upstream_dns: str
+  oem: str?
+  server_ip: str?
+  force_query_delay_ms: int(1000,120000)
+  ring_seconds: int(5,300)
+  wake_seconds: int(10,600)
+  puback: bool
+  verbose: bool

@@ -1,0 +1,1059 @@
+#!/usr/bin/env python3
+"""Golmar/Quvii local-cloud emulator.
+
+Reimplements, for interoperability with your OWN device on your OWN network,
+the small part of the Golmar/Quvii cloud that the ART4HW / G2Call+ monitor needs
+in order to stay functional offline:
+
+  * TLS "discovery" endpoint (HTTPS 443, path /mst/query)
+  * MQTT broker (the monitor's control channel)
+  * a "fake S3" receiver for the doorbell snapshot the monitor uploads on a call
+  * an HTTP control API for Home Assistant (ring state, snapshot, wake, status)
+
+It ships with NO device data. Everything device-specific (the device id, the
+discovery blob and the IoT "shadow") is learned from YOUR device at home in
+BOOTSTRAP mode and stored under the data dir, which is git-ignored.
+
+This project is not affiliated with, endorsed by, or connected to Golmar or
+Quvii. Use it only with hardware you own. See docs/LEGAL.md.
+
+Modes (option `mode`):
+  bootstrap : transparent MQTT/discovery proxy to the REAL cloud (resolved via
+              an upstream DNS so the local DNS hijack does not loop), capturing
+              the discovery blob and the IoT shadow as it flows. Make one test
+              call so the snapshot/alarm path is exercised, then switch to
+              `offline`.
+  offline   : fully local. No contact with the real cloud. Serves the captured
+              discovery from cache and emulates the MQTT/IoT provisioning so the
+              monitor reports doorbell calls and uploads the snapshot locally.
+"""
+import binascii
+import copy
+import datetime
+import ipaddress
+import json
+import os
+import random
+import re
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+# --------------------------------------------------------------------------- #
+# Configuration (add-on options.json merged with environment overrides)
+# --------------------------------------------------------------------------- #
+DATA = os.environ.get("DATA_DIR", "/data")
+
+
+def _load_options():
+    opts = {}
+    try:
+        with open(os.path.join(DATA, "options.json")) as fh:
+            v = json.load(fh)
+            if isinstance(v, dict):
+                opts = v
+    except Exception:
+        pass
+    return opts
+
+
+_OPTS = _load_options()
+
+
+def opt(key, default=None, cast=None):
+    env = os.environ.get(key.upper())
+    val = env if env is not None else _OPTS.get(key, default)
+    if cast and val is not None:
+        try:
+            val = cast(val)
+        except Exception:
+            val = default
+    return val
+
+
+MODE = str(opt("mode", "offline")).lower()           # bootstrap | offline
+DISCOVERY_HOST = opt("discovery_host", "golmar.qvcloud.net")
+BROKER_HOST = opt("broker_host", "mqttsr1.qvcloud.net")
+UPSTREAM_DNS = opt("upstream_dns", "1.1.1.1")         # to reach the real cloud in bootstrap
+OEM = opt("oem", "") or ""                            # optional, only used for p2p video wake
+SERVER_IP_FORCED = opt("server_ip", "") or ""
+FORCE_QUERY_DELAY_MS = int(opt("force_query_delay_ms", 15000) or 15000)
+RING_SECONDS = int(opt("ring_seconds", 30) or 30)
+WAKE_SECONDS = int(opt("wake_seconds", 90) or 90)
+PUBACK = bool(opt("puback", True))
+VERBOSE = bool(opt("verbose", False))
+
+CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
+KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
+LOGDIR = DATA
+LOG = os.path.join(DATA, "capture.log")
+LOG_MAX_BYTES = 5 * 1024 * 1024
+
+UPLOADS = os.path.join(DATA, "uploads")
+LAST_JPG = os.path.join(UPLOADS, "last.jpg")
+DISC_FILE = os.path.join(DATA, "discovery_cache.bin")
+SHADOW_FILE = os.path.join(DATA, "iot_responses.json")
+DEVICE_FILE = os.path.join(DATA, "device.json")
+WAKE_FILE = os.path.join(DATA, "wake_now")
+
+SERVER_PORT = 32100  # our (unanswered) P2P port; forcing a failed p2p frees the LAN media slot
+
+BENIGN_CMDS = {"register", "unregister", "heartbeat", "keepalive", "ping",
+               "pong", "p2pconnect", "online", "offline", "waken",
+               "query-hlrv2", "shadow", "thing", "report", "status"}
+RING_HINTS = ("call", "bell", "ring", "alarm", "visitor", "incall", "callin",
+              "doorbell", "press", "knock")
+# doorbell/alarm event codes seen in dev-report-alarm-v2 (19 = doorbell ring, 20 = end)
+ALARM_EVENT_RE = re.compile(
+    r'"(alarm[-_a-z]*event|event|alarmtype|type)"\s*:\s*"?(19|7|20|38|47|63)\b')
+
+_lock = threading.Lock()
+_ring_until = 0.0
+_wake_until = 0.0
+_last_reconnect = 0.0
+_disc_lock = threading.Lock()
+_disc_cache = {"body": None, "ts": 0.0}
+
+
+# --------------------------------------------------------------------------- #
+# Logging / state
+# --------------------------------------------------------------------------- #
+def log(*a):
+    line = datetime.datetime.now().strftime("%H:%M:%S.%f ")[:-3] + " ".join(str(x) for x in a)
+    with _lock:
+        try:
+            if os.path.exists(LOG) and os.path.getsize(LOG) > LOG_MAX_BYTES:
+                os.replace(LOG, LOG + ".1")
+        except OSError:
+            pass
+        try:
+            with open(LOG, "a") as f:
+                f.write(line + "\n")
+                f.flush()
+        except Exception:
+            pass
+    print(line, flush=True)
+
+
+def vlog(*a):
+    if VERBOSE:
+        log(*a)
+
+
+def dump(b, n=512):
+    b = b[:4096]
+    asc = "".join(chr(c) if 32 <= c < 127 else "." for c in b)
+    if VERBOSE:
+        return f"[{len(b)}B] ascii={asc!r} hex={binascii.hexlify(b).decode()}"
+    return f"[{len(b)}B] ascii={asc!r}"
+
+
+def ring_active():
+    return time.time() < _ring_until
+
+
+def wake_active():
+    return time.time() < _wake_until
+
+
+def flag_ring(source, detail=""):
+    global _ring_until
+    _ring_until = time.time() + RING_SECONDS
+    log(f"*** DOORBELL CALL detected ({source}): window {RING_SECONDS}s *** {detail}")
+
+
+def mark_reconnect():
+    global _last_reconnect
+    _last_reconnect = time.time()
+
+
+def looks_like_ring(text):
+    t = (text or "").lower()
+    return any(h in t for h in RING_HINTS)
+
+
+# --------------------------------------------------------------------------- #
+# Learned device identity (devid), persisted
+# --------------------------------------------------------------------------- #
+_device = {"devid": "", "oem": OEM}
+try:
+    with open(DEVICE_FILE) as _f:
+        _d = json.load(_f)
+        if isinstance(_d, dict):
+            _device.update({k: _d[k] for k in ("devid", "oem") if _d.get(k)})
+except Exception:
+    pass
+
+_DEVID_RE = re.compile(r"(?:tdk/iot/(?:thing|shadow|alarm)[\w/]*?/|device/ust/json/|^)"
+                       r"([0-9a-z]{10,20})(?:/ust/json)?$")
+
+
+def devid():
+    return _device.get("devid") or ""
+
+
+def _save_device():
+    try:
+        with open(DEVICE_FILE, "w") as f:
+            json.dump(_device, f)
+    except Exception as e:
+        log(f"device save failed: {e!r}")
+
+
+def learn_devid(topic):
+    """Learn the device id from an MQTT topic the monitor subscribes/publishes.
+    Topics look like '<devid>/ust/json', 'tdk/iot/thing/get/<devid>',
+    'tdk/iot/alarm/dev/report/<devid>', 'device/ust/json/<devid>'."""
+    if _device["devid"] or not topic:
+        return
+    cand = None
+    m = re.search(r"tdk/iot/(?:thing|shadow)/(?:get|update)/([0-9a-z]{10,20})$", topic)
+    if m:
+        cand = m.group(1)
+    if not cand:
+        m = re.search(r"tdk/iot/alarm/dev/report/([0-9a-z]{10,20})$", topic)
+        if m:
+            cand = m.group(1)
+    if not cand:
+        m = re.match(r"([0-9a-z]{10,20})/ust/json$", topic)
+        if m:
+            cand = m.group(1)
+    if not cand:
+        m = re.search(r"device/ust/json/([0-9a-z]{10,20})$", topic)
+        if m:
+            cand = m.group(1)
+    if cand:
+        _device["devid"] = cand
+        _save_device()
+        log(f"learned device id from topic {topic!r}")
+
+
+# --------------------------------------------------------------------------- #
+# Minimal DNS resolver (bootstrap only): reach the REAL cloud despite the local
+# DNS rewrite that points its hostnames at us. Queries an upstream resolver
+# directly over UDP for an A record.
+# --------------------------------------------------------------------------- #
+def resolve_a(host, resolver=None, timeout=5):
+    resolver = resolver or UPSTREAM_DNS
+    tid = random.randrange(0x10000)
+    q = struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0)
+    for part in host.split("."):
+        q += bytes([len(part)]) + part.encode()
+    q += b"\x00" + struct.pack(">HH", 1, 1)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(q, (resolver, 53))
+        data, _ = s.recvfrom(2048)
+    finally:
+        s.close()
+    ancount = struct.unpack(">H", data[6:8])[0]
+    i = 12
+    while data[i] != 0:
+        i += data[i] + 1
+    i += 5  # null + qtype + qclass
+    ips = []
+    for _ in range(ancount):
+        if data[i] & 0xC0:
+            i += 2
+        else:
+            while data[i] != 0:
+                i += data[i] + 1
+            i += 1
+        rtype, _cls, _ttl, rdlen = struct.unpack(">HHIH", data[i:i + 10])
+        i += 10
+        if rtype == 1 and rdlen == 4:
+            ips.append(".".join(str(b) for b in data[i:i + 4]))
+        i += rdlen
+    if not ips:
+        raise RuntimeError(f"no A record for {host}")
+    return ips
+
+
+# --------------------------------------------------------------------------- #
+# TLS contexts
+# --------------------------------------------------------------------------- #
+def server_ctx():
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.load_cert_chain(CERT, KEY)
+    c.verify_mode = ssl.CERT_NONE
+    try:
+        c.set_ciphers("DEFAULT:@SECLEVEL=0")  # the monitor uses old TLS/ciphers
+    except Exception:
+        pass
+    return c
+
+
+def client_ctx():
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    c.check_hostname = False
+    c.verify_mode = ssl.CERT_NONE
+    try:
+        c.set_ciphers("DEFAULT:@SECLEVEL=0")
+    except Exception:
+        pass
+    return c
+
+
+def _detect_own_ip():
+    if SERVER_IP_FORCED:
+        return SERVER_IP_FORCED
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect((UPSTREAM_DNS, 53))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+SERVER_IP = _detect_own_ip()
+
+
+# --------------------------------------------------------------------------- #
+# MQTT helpers
+# --------------------------------------------------------------------------- #
+def enc_rl(n):
+    out = bytearray()
+    while True:
+        b = n % 128
+        n //= 128
+        if n > 0:
+            b |= 0x80
+        out.append(b)
+        if n == 0:
+            break
+    return bytes(out)
+
+
+def mk_publish(topic, payload):
+    tb = topic.encode("utf-8")
+    pb = payload if isinstance(payload, bytes) else payload.encode("utf-8")
+    var = bytes([len(tb) >> 8, len(tb) & 0xFF]) + tb + pb
+    return bytes([0x30]) + enc_rl(len(var)) + var
+
+
+def parse_publish(pkt):
+    try:
+        i = 1
+        mult = 1
+        rl = 0
+        while True:
+            b = pkt[i]
+            i += 1
+            rl += (b & 0x7F) * mult
+            if not (b & 0x80):
+                break
+            mult *= 128
+        body = pkt[i:i + rl]
+        qos = (pkt[0] >> 1) & 0x03
+        j = 0
+        tlen = (body[j] << 8) | body[j + 1]
+        j += 2
+        topic = body[j:j + tlen].decode("utf-8", "replace")
+        j += tlen
+        if qos > 0:
+            j += 2
+        return topic, body[j:]
+    except Exception as e:
+        return None, b"parse_error:" + repr(e).encode()
+
+
+def parse_subscribe_topics(pkt):
+    """Return the list of topics in a SUBSCRIBE packet."""
+    try:
+        i = 1
+        mult = 1
+        rl = 0
+        while True:
+            b = pkt[i]
+            i += 1
+            rl += (b & 0x7F) * mult
+            if not (b & 0x80):
+                break
+            mult *= 128
+        body = pkt[i:i + rl]
+        j = 2  # skip packet id
+        topics = []
+        while j < len(body):
+            tlen = (body[j] << 8) | body[j + 1]
+            j += 2
+            topics.append(body[j:j + tlen].decode("utf-8", "replace"))
+            j += tlen + 1  # + requested qos
+        return topics
+    except Exception:
+        return []
+
+
+def parse_mqtt_connect(pkt):
+    """pkt starting right after the remaining-length field."""
+    try:
+        i = 0
+        plen = (pkt[i] << 8) | pkt[i + 1]
+        i += 2
+        proto = pkt[i:i + plen].decode("latin1")
+        i += plen
+        level = pkt[i]
+        i += 1
+        flags = pkt[i]
+        i += 1
+        ka = (pkt[i] << 8) | pkt[i + 1]
+        i += 2
+        out = {"proto": proto, "level": level, "flags": hex(flags), "keepalive": ka}
+
+        def rstr():
+            nonlocal i
+            n = (pkt[i] << 8) | pkt[i + 1]
+            i += 2
+            s = pkt[i:i + n]
+            i += n
+            return s
+
+        out["client_id"] = rstr().decode("latin1", "replace")
+        if flags & 0x04:
+            rstr()
+            rstr()
+        if flags & 0x80:
+            rstr()
+        if flags & 0x40:
+            rstr()
+        return out
+    except Exception as e:
+        return {"parse_error": repr(e)}
+
+
+def _skip_rl(pkt):
+    i = 1
+    while pkt[i] & 0x80:
+        i += 1
+    return i + 1
+
+
+def _recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        try:
+            d = sock.recv(n - len(buf))
+        except socket.timeout:
+            continue
+        except Exception:
+            return None
+        if not d:
+            return None
+        buf += d
+    return buf
+
+
+def _read_mqtt_packet(sock):
+    b0 = _recv_exact(sock, 1)
+    if not b0:
+        return None
+    rlb = bytearray()
+    mult = 1
+    rl = 0
+    while True:
+        x = _recv_exact(sock, 1)
+        if not x:
+            return None
+        rlb.append(x[0])
+        rl += (x[0] & 0x7F) * mult
+        if not (x[0] & 0x80):
+            break
+        mult *= 128
+        if len(rlb) > 4:
+            return None
+    payload = _recv_exact(sock, rl) if rl else b""
+    if rl and payload is None:
+        return None
+    return b0 + bytes(rlb) + payload
+
+
+# --------------------------------------------------------------------------- #
+# IoT emulation payloads
+# --------------------------------------------------------------------------- #
+def build_register_reply(userdata):
+    return json.dumps({
+        "content": {"expire": "0",
+                    "heartbeat": {"interval": 300000, "reconnect": 280000},
+                    "result": {"code": "0"},
+                    "waken": {"alive": 60000, "retryinterval": 3000, "retrytimes": 5}},
+        "header": {"command": "register", "user-data": userdata, "version": "v3.2.4.9"},
+    }, separators=(",", ":"))
+
+
+def _load_shadow_reply():
+    try:
+        with open(SHADOW_FILE) as fh:
+            v = json.load(fh)
+        return v.get("shadow_reply") if isinstance(v, dict) else None
+    except Exception:
+        return None
+
+
+def _rewrite_shadow(payload):
+    """Point the snapshot upload (serverHost) at us and renew the key expiry so
+    the monitor uploads the doorbell photo to our fake-S3 instead of AWS."""
+    try:
+        obj = json.loads(payload.decode("utf-8", "replace")) if isinstance(payload, bytes) else payload
+
+        def walk(o):
+            if isinstance(o, dict):
+                for k, v in list(o.items()):
+                    if k == "serverHost" and isinstance(v, str):
+                        o[k] = f"https://{DISCOVERY_HOST}"
+                    elif k in ("csKeyExpire", "expire") and isinstance(v, (int, float, str)):
+                        try:
+                            o[k] = int(time.time() * 1000) + 30 * 86400 * 1000
+                        except Exception:
+                            pass
+                    else:
+                        walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+
+        walk(obj)
+        return obj
+    except Exception as e:
+        log(f"shadow rewrite failed: {e!r}")
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# P2P wake (video): reimplementation of CreateSessionFlag for a p2pconnect push
+# --------------------------------------------------------------------------- #
+def create_session_flag(server_ip, server_port, counter, device_id, rng):
+    ip_value = int(ipaddress.IPv4Address(server_ip))
+    base = f"{ip_value:08x}{server_port:05d}{counter:05d}"
+    prefix_len = 64 - len(base)
+    injected = device_id[4:]
+    chars = ["\x00"] * 64
+    chars[prefix_len:] = list(base)
+    positions = rng.sample(range(prefix_len), min(len(injected), prefix_len))
+    pmap = dict(zip(positions, injected))
+    for i in range(prefix_len):
+        chars[i] = pmap.get(i, chr(ord("a") + rng.randrange(26)))
+    return "".join(chars)
+
+
+def build_p2pconnect():
+    rng = random.Random()
+    counter = rng.randrange(0x10000)
+    flag = create_session_flag(SERVER_IP, SERVER_PORT, counter, devid(), rng)
+    rsid = ((rng.randrange(0x10000) & 0xFFFF) << 16) | (counter & 0xFFFF)
+    ud = str(random.randrange(10 ** 10, 10 ** 11))
+    msg = {
+        "header": {"flag": "tdkcloud", "version": "v3.2.0", "command": "p2pconnect",
+                   "client": {"id": "app_local", "type": "0", "oem": _device.get("oem", ""), "app": "4053"},
+                   "userdata": ud},
+        "content": {"devid": devid(), "session-flag": flag,
+                    "requ-session-id": rsid, "force-trans": 0,
+                    "kcpParam": {"mode": "normal"}, "devTrans": {"monChn": -1},
+                    "devType": "normal", "devSubState": "awakened"},
+    }
+    return flag[-16:], json.dumps(msg, separators=(",", ":"), ensure_ascii=False)
+
+
+# --------------------------------------------------------------------------- #
+# aws-chunked de-chunk (doorbell snapshot upload body)
+# --------------------------------------------------------------------------- #
+def dechunk_aws(raw):
+    out = bytearray()
+    i = 0
+    nn = len(raw)
+    while i < nn:
+        j = raw.find(b"\r\n", i)
+        if j < 0:
+            break
+        size_hex = raw[i:j].split(b";", 1)[0].strip()
+        try:
+            size = int(size_hex, 16)
+        except Exception:
+            break
+        i = j + 2
+        if size == 0:
+            break
+        out += raw[i:i + size]
+        i += size + 2
+    return bytes(out)
+
+
+# --------------------------------------------------------------------------- #
+# Discovery (HTTPS 443, /mst/query)
+# --------------------------------------------------------------------------- #
+try:
+    with open(DISC_FILE, "rb") as _f:
+        _disc_cache["body"] = _f.read()
+        _disc_cache["ts"] = time.time()
+except Exception:
+    pass
+
+
+def _fetch_real_discovery(method, path, body):
+    ip = resolve_a(DISCOVERY_HOST)[0]
+    raw = socket.create_connection((ip, 443), timeout=10)
+    s = client_ctx().wrap_socket(raw, server_hostname=DISCOVERY_HOST)
+    req = (f"{method} {path} HTTP/1.1\r\nHost: {DISCOVERY_HOST}\r\n"
+           f"User-Agent: Tdks/1.0\r\nContent-Type: application/json\r\n"
+           f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
+    s.sendall(req)
+    resp = b""
+    while True:
+        try:
+            d = s.recv(4096)
+        except Exception:
+            break
+        if not d:
+            break
+        resp += d
+    s.close()
+    return resp.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in resp else resp
+
+
+def discovery_response(method, path, body):
+    with _disc_lock:
+        fresh = _disc_cache["body"] and (time.time() - _disc_cache["ts"] < 3600)
+        if not fresh and MODE == "bootstrap":
+            try:
+                rb = _fetch_real_discovery(method, path, body)
+                if rb and b"server" in rb:
+                    _disc_cache["body"] = rb
+                    _disc_cache["ts"] = time.time()
+                    try:
+                        with open(DISC_FILE, "wb") as _f:
+                            _f.write(rb)
+                    except Exception:
+                        pass
+                    log("discovery captured from real cloud and cached")
+            except Exception as e:
+                log(f"discovery real fetch failed: {e!r}")
+        rbody = _disc_cache["body"] or b"{}"
+    try:
+        obj = json.loads(rbody.decode("utf-8"))
+        if isinstance(obj.get("content"), dict):
+            obj["content"]["query-delay"] = FORCE_QUERY_DELAY_MS
+            obj["content"]["re-maxtime"] = 30000
+        rbody = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    except Exception:
+        pass
+    return rbody
+
+
+def handle_https(raw, addr):
+    vlog(f"443 <- connection from {addr[0]}:{addr[1]}")
+    try:
+        conn = server_ctx().wrap_socket(raw, server_side=True)
+    except Exception as e:
+        log(f"443 TLS FAILED (monitor rejects cert): {e!r}")
+        raw.close()
+        return
+    try:
+        conn.settimeout(8)
+        data = b""
+        while b"\r\n\r\n" not in data and len(data) < 16384:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        head = data.split(b"\r\n\r\n", 1)
+        if len(head) != 2:
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+            return
+        hdrs = head[0].decode("latin1")
+        cl = 0
+        for ln in hdrs.split("\r\n"):
+            if ln.lower().startswith("content-length:"):
+                cl = int(ln.split(":", 1)[1].strip())
+        body = head[1]
+        while len(body) < cl and len(body) < 4194304:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            body += chunk
+        reqline = hdrs.split("\r\n", 1)[0]
+        parts = reqline.split(" ")
+        method, path = (parts[0], parts[1]) if len(parts) >= 2 else ("POST", "/")
+        vlog("443 HTTP: " + reqline)
+
+        if method in ("PUT", "POST") and "/mst/" not in path:
+            # fake-S3: the monitor uploads the doorbell snapshot here on a call.
+            import hashlib
+            try:
+                os.makedirs(UPLOADS, exist_ok=True)
+                img = dechunk_aws(body) if "aws-chunked" in hdrs.lower() else body
+                with open(LAST_JPG, "wb") as f:
+                    f.write(img)
+                etag = hashlib.md5(body).hexdigest()
+                log(f"443 snapshot saved {len(img)}B -> uploads/last.jpg (jpeg={img[:3].hex()})")
+            except Exception as e:
+                etag = "0" * 32
+                log(f"443 snapshot save failed: {e!r}")
+            flag_ring("S3-PUT", f"{method} bytes={len(body)}")
+            conn.sendall(
+                b'HTTP/1.1 200 OK\r\nETag: "' + etag.encode()
+                + b'"\r\nx-amz-request-id: 00000000FAKE\r\n'
+                + b'Content-Length: 0\r\nConnection: close\r\n\r\n')
+            return
+
+        rbody = b"{}"
+        if "/mst/" in path:
+            try:
+                rbody = discovery_response(method, path, body)
+            except Exception as e:
+                log(f"443 discovery failed: {e!r}")
+        conn.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+            + str(len(rbody)).encode() + b"\r\nConnection: close\r\n\r\n" + rbody)
+    except Exception as e:
+        vlog(f"443 read error: {e!r}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# MQTT: offline (fake) emulation
+# --------------------------------------------------------------------------- #
+def _detect_alarm(topic, payload):
+    try:
+        pj = json.loads(payload.decode("utf-8", "replace"))
+        cmd = (pj.get("header", {}) or {}).get("command", "")
+    except Exception:
+        cmd = ""
+    ptxt = payload.decode("utf-8", "replace") if payload else ""
+    is_alarm = bool(ALARM_EVENT_RE.search(ptxt))
+    if (is_alarm or "report" in (cmd or "").lower()
+            or "alarm" in (topic or "").lower()):
+        flag_ring("MQTT-ALARM", f"cmd={cmd!r} topic={topic!r}")
+        return
+    if looks_like_ring(cmd) or looks_like_ring(topic) or looks_like_ring(ptxt):
+        flag_ring("MQTT", f"cmd={cmd!r} topic={topic!r}")
+
+
+def handle_mqtt_fake(raw, addr):
+    log(f"mqtt <- connection from {addr[0]}:{addr[1]} (offline)")
+    try:
+        conn = server_ctx().wrap_socket(raw, server_side=True)
+    except Exception as e:
+        log(f"mqtt TLS FAILED (monitor rejects cert): {e!r}")
+        raw.close()
+        return
+    try:
+        conn.settimeout(10)
+        buf = conn.recv(4096)
+        if not buf or (buf[0] >> 4) != 1:
+            return
+        info = parse_mqtt_connect(buf[_skip_rl(buf):])
+        vlog("mqtt CONNECT: " + str(info))
+        conn.sendall(bytes([0x20, 0x02, 0x00, 0x00]))  # CONNACK accepted
+        log("mqtt -> CONNACK accepted")
+        mark_reconnect()
+        injected = False
+        last_p2p = 0.0
+        while True:
+            try:
+                more = conn.recv(8192)
+            except socket.timeout:
+                more = None
+            if more is not None:
+                if not more:
+                    break
+                t = more[0] >> 4
+                if t == 8:  # SUBSCRIBE -> SUBACK granting QoS1 (as the real cloud)
+                    pid = more[2:4]
+                    for tp in parse_subscribe_topics(more):
+                        learn_devid(tp)
+                    conn.sendall(bytes([0x90, 0x03]) + pid + bytes([0x01]))
+                    vlog("mqtt SUBACK (QoS1)")
+                elif t == 12:  # PINGREQ
+                    conn.sendall(bytes([0xd0, 0x00]))
+                elif t == 3:  # PUBLISH from device
+                    topic, payload = parse_publish(more)
+                    learn_devid(topic)
+                    vlog(f"mqtt PUBLISH <- topic={topic!r} {dump(payload)}")
+                    # PUBACK for QoS1 publishes
+                    if PUBACK and ((more[0] >> 1) & 0x03) > 0:
+                        try:
+                            pi = 1
+                            while more[pi] & 0x80:
+                                pi += 1
+                            pi += 1
+                            tlen = (more[pi] << 8) | more[pi + 1]
+                            pid = more[pi + 2 + tlen: pi + 4 + tlen]
+                            if len(pid) == 2:
+                                conn.sendall(bytes([0x40, 0x02]) + pid)
+                        except Exception:
+                            pass
+                    _detect_alarm(topic, payload)
+                    # IoT provisioning replies
+                    if topic and topic.startswith("tdk/iot/thing/update/") and devid():
+                        try:
+                            rid = json.loads(payload.decode("utf-8", "replace")).get("requestId", "")
+                        except Exception:
+                            rid = ""
+                        rep = json.dumps({"code": 0, "message": "success", "method": "register",
+                                          "requestId": rid or "register_%d" % int(time.time() * 1000),
+                                          "timestamp": int(time.time() * 1000)}, separators=(",", ":"))
+                        conn.sendall(mk_publish("tdk/iot/thing/get/" + devid(), rep))
+                    elif topic and topic.startswith("tdk/iot/shadow/update/") and devid():
+                        shrep = _load_shadow_reply()
+                        if shrep:
+                            shrep = copy.deepcopy(shrep)
+                            if isinstance(shrep, dict):
+                                shrep["timestamp"] = int(time.time() * 1000)
+                            rep = json.dumps(shrep, separators=(",", ":"), ensure_ascii=False)
+                            log("mqtt -> shadow/get reply (captured shadow) sent")
+                        else:
+                            rep = json.dumps({"code": 0, "message": "ok", "method": "getshdw",
+                                              "payload": {"state": {"desired": {}}}}, separators=(",", ":"))
+                            log("mqtt -> shadow/get empty reply (no captured shadow yet)")
+                        conn.sendall(mk_publish("tdk/iot/shadow/get/" + devid(), rep))
+                    # register-reply (keeps the monitor registered/operational)
+                    if not injected and payload and b'"register"' in payload and devid():
+                        injected = True
+                        try:
+                            ud = json.loads(payload.decode("utf-8", "replace"))["header"]["userdata"]
+                        except Exception:
+                            ud = str(int(time.time()))
+                        conn.sendall(mk_publish(f"{devid()}/ust/json", build_register_reply(ud)))
+                        log("mqtt -> register-reply injected")
+                        mark_reconnect()
+            # one p2pconnect push per connection while a wake window is active (video)
+            if wake_active() and devid() and time.time() - last_p2p > 55:
+                try:
+                    flag, p2p = build_p2pconnect()
+                    conn.sendall(mk_publish(f"{devid()}/ust/json", p2p))
+                    last_p2p = time.time()
+                    log(f"mqtt -> p2pconnect injected flag={flag}")
+                except Exception as e:
+                    log(f"mqtt p2pconnect inject failed: {e!r}")
+                    break
+    except Exception as e:
+        vlog(f"mqtt error: {e!r}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# MQTT: bootstrap (transparent proxy to the real cloud + capture)
+# --------------------------------------------------------------------------- #
+def _connect_real_broker(port):
+    last = None
+    for ip in resolve_a(BROKER_HOST):
+        try:
+            raw = socket.create_connection((ip, port), timeout=8)
+            s = client_ctx().wrap_socket(raw, server_hostname=BROKER_HOST)
+            log(f"proxy -> real broker OK {ip}:{port} tls={s.version()}")
+            return s
+        except Exception as e:
+            last = e
+    raise RuntimeError(f"real broker unreachable: {last!r}")
+
+
+def _capture_shadow(payload):
+    """During bootstrap, capture the shadow the real cloud sends and store it
+    rewritten so the snapshot upload later targets us."""
+    obj = _rewrite_shadow(payload)
+    if obj is None:
+        return
+    try:
+        with open(SHADOW_FILE, "w") as f:
+            json.dump({"shadow_reply": obj}, f, ensure_ascii=False)
+        log("shadow captured from real cloud (serverHost rewritten to us)")
+    except Exception as e:
+        log(f"shadow capture save failed: {e!r}")
+
+
+def handle_mqtt_proxy(raw, addr):
+    try:
+        port = raw.getsockname()[1]
+    except Exception:
+        port = 1884
+    log(f"mqtt <- connection from {addr[0]}:{addr[1]} (bootstrap proxy)")
+    try:
+        mon = server_ctx().wrap_socket(raw, server_side=True)
+    except Exception as e:
+        log(f"mqtt TLS FAILED: {e!r}")
+        raw.close()
+        return
+    try:
+        real = _connect_real_broker(port)
+    except Exception as e:
+        log(f"no real broker ({e!r}); closing")
+        try:
+            mon.close()
+        except Exception:
+            pass
+        return
+    stop = threading.Event()
+    wlock = threading.Lock()
+
+    def pump_down():
+        try:
+            while not stop.is_set():
+                pkt = _read_mqtt_packet(real)
+                if pkt is None:
+                    break
+                try:
+                    if (pkt[0] >> 4) == 3:
+                        topic, payload = parse_publish(pkt)
+                        learn_devid(topic)
+                        vlog(f"proxy cloud-> topic={topic!r} {dump(payload)}")
+                        if topic and topic.startswith("tdk/iot/shadow/get/"):
+                            _capture_shadow(payload)
+                except Exception:
+                    pass
+                with wlock:
+                    mon.sendall(pkt)
+        except Exception as e:
+            vlog(f"proxy pump_down end: {e!r}")
+        finally:
+            stop.set()
+
+    threading.Thread(target=pump_down, daemon=True).start()
+    try:
+        while not stop.is_set():
+            pkt = _read_mqtt_packet(mon)
+            if pkt is None:
+                break
+            t = pkt[0] >> 4
+            if t == 1:
+                vlog(f"proxy CONNECT: {parse_mqtt_connect(pkt[_skip_rl(pkt):])}")
+            elif t == 8:
+                for tp in parse_subscribe_topics(pkt):
+                    learn_devid(tp)
+            elif t == 3:
+                topic, payload = parse_publish(pkt)
+                learn_devid(topic)
+                _detect_alarm(topic, payload)
+            real.sendall(pkt)
+    except Exception as e:
+        vlog(f"proxy pump_up end: {e!r}")
+    finally:
+        stop.set()
+        for s in (mon, real):
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
+def handle_mqtt(raw, addr):
+    if MODE == "bootstrap":
+        return handle_mqtt_proxy(raw, addr)
+    return handle_mqtt_fake(raw, addr)
+
+
+# --------------------------------------------------------------------------- #
+# HTTP control API for Home Assistant (port 8099)
+# --------------------------------------------------------------------------- #
+def _http_reply(c, code, body=b"", ctype="text/plain"):
+    try:
+        c.sendall(f"HTTP/1.1 {code}\r\nContent-Type: {ctype}\r\n".encode()
+                  + b"Content-Length: " + str(len(body)).encode()
+                  + b"\r\nConnection: close\r\n\r\n" + body)
+    except Exception:
+        pass
+    try:
+        c.close()
+    except Exception:
+        pass
+
+
+def control_http(port=8099):
+    global _wake_until
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("0.0.0.0", port))
+    srv.listen(8)
+    log(f"control HTTP on 0.0.0.0:{port}")
+    while True:
+        try:
+            c, a = srv.accept()
+            try:
+                req = c.recv(1024) or b""
+            except Exception:
+                req = b""
+            first = req.split(b"\r\n", 1)[0].decode("latin1", "replace") if req else ""
+            if "/ring" in first:
+                _http_reply(c, "200 OK", b"ON\n" if ring_active() else b"OFF\n")
+            elif "/reconnect_age" in first:
+                age = int(time.time() - _last_reconnect) if _last_reconnect else 99999
+                _http_reply(c, "200 OK", (str(age) + "\n").encode())
+            elif "/last.jpg" in first or "/photo" in first:
+                try:
+                    with open(LAST_JPG, "rb") as f:
+                        im = f.read()
+                    _http_reply(c, "200 OK", im, "image/jpeg")
+                except Exception:
+                    _http_reply(c, "404 Not Found")
+            elif "/status" in first:
+                st = {"mode": MODE, "devid": devid(), "ring": ring_active(),
+                      "reconnect_age": int(time.time() - _last_reconnect) if _last_reconnect else 99999,
+                      "have_shadow": bool(_load_shadow_reply()),
+                      "have_discovery": bool(_disc_cache["body"]),
+                      "server_ip": SERVER_IP}
+                _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
+            elif "/wake" in first:
+                _wake_until = time.time() + WAKE_SECONDS
+                log(f"*** WAKE (HTTP {a[0]}): window {WAKE_SECONDS}s ***")
+                _http_reply(c, "200 OK", b"OK\n")
+            else:
+                _http_reply(c, "404 Not Found")
+        except Exception as e:
+            vlog(f"control_http error: {e!r}")
+            time.sleep(1)
+
+
+def wake_watcher():
+    global _wake_until
+    while True:
+        try:
+            if os.path.exists(WAKE_FILE):
+                os.remove(WAKE_FILE)
+                _wake_until = time.time() + WAKE_SECONDS
+                log(f"*** WAKE requested (file): window {WAKE_SECONDS}s ***")
+        except Exception:
+            pass
+        time.sleep(1)
+
+
+# --------------------------------------------------------------------------- #
+def serve(port, handler):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", port))
+    s.listen(16)
+    log(f"listening on 0.0.0.0:{port}")
+    while True:
+        c, a = s.accept()
+        threading.Thread(target=handler, args=(c, a), daemon=True).start()
+
+
+def main():
+    os.makedirs(DATA, exist_ok=True)
+    log("=== golmar-local-cloud emulator started ===")
+    log(f"mode={MODE} devid={devid() or '(not learned yet)'} server_ip={SERVER_IP} "
+        f"discovery_host={DISCOVERY_HOST} broker_host={BROKER_HOST}")
+    if MODE == "bootstrap":
+        log("BOOTSTRAP: proxying to the real cloud and capturing discovery+shadow. "
+            "Make one test call, then switch mode to 'offline'.")
+    threading.Thread(target=wake_watcher, daemon=True).start()
+    threading.Thread(target=control_http, daemon=True).start()
+    threading.Thread(target=serve, args=(1884, handle_mqtt), daemon=True).start()
+    threading.Thread(target=serve, args=(1882, handle_mqtt), daemon=True).start()
+    serve(443, handle_https)
+
+
+if __name__ == "__main__":
+    main()

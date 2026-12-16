@@ -1,0 +1,113 @@
+# Setup guide
+
+This walks you from a cloud-dependent **Golmar ART4HW / G2Call+** to a fully
+local one, with a doorbell push + snapshot in Home Assistant.
+
+> Read [LEGAL.md](LEGAL.md) first. Use only with your own hardware.
+
+## 0. What you need
+
+- Home Assistant OS / Supervised (so you can install add-ons).
+- A way to create **DNS rewrites** on your network: the AdGuard Home add-on,
+  Pi-hole, or your router's local-DNS feature.
+- The monitor's IP (fixed/reserved via DHCP is strongly recommended).
+- One-time internet access from the Home Assistant host **during bootstrap**
+  (to capture your device's discovery blob and IoT shadow). After that it runs
+  with no internet at all.
+
+## 1. Install the add-on
+
+Settings → Add-ons → Add-on Store → ⋮ (top right) → **Repositories** → paste this
+repository's URL → **Add**. Then install **Golmar Local Cloud**. Do **not** start
+it yet.
+
+> **Port 443.** The add-on uses host networking and must bind **443** (the
+> monitor's discovery is HTTPS on the fixed vendor hostname, port 443). If
+> another add-on already uses 443 (e.g. an NGINX/SSL proxy) you must free it or
+> run this on a host where 443 is available. MQTT and the snapshot upload use
+> ports the emulator controls, so only 443 is a hard requirement.
+
+## 2. DNS rewrites
+
+Point the vendor hostnames at your **Home Assistant host IP** (the IP where the
+add-on listens, because of host networking). The two the *monitor* uses:
+
+| Hostname | Rewrite to |
+|---|---|
+| `golmar.qvcloud.net` | Home Assistant host IP |
+| `mqttsr1.qvcloud.net` | Home Assistant host IP |
+
+In **AdGuard Home**: Filters → DNS rewrites → add each hostname → your HA IP.
+Make sure the monitor actually uses this DNS server (it should, if it gets DNS
+from your router/DHCP pointing at AdGuard/Pi-hole).
+
+> You do **not** need to redirect the app/login hostnames (`r1-*-sec`,
+> `oauth2r*`, `tdkopenapir*`, …). The *monitor* only uses the two above.
+
+## 3. Bootstrap (one time): capture your device's data
+
+The emulator ships empty. Bootstrap captures *your* device's discovery blob and
+IoT shadow by proxying to the real cloud once.
+
+1. Add-on → **Configuration** → set `mode: bootstrap`. Leave the rest at
+   defaults (`upstream_dns: 1.1.1.1` lets the add-on reach the real cloud even
+   though your DNS now points the vendor hostnames at the add-on).
+2. **Start** the add-on and open its **Log**.
+3. Reconnect the monitor so it re-provisions: on the monitor, toggle its Wi-Fi
+   off/on (or briefly power-cycle it). Watch the log for:
+   - `discovery captured from real cloud and cached`
+   - `learned device id from topic ...`
+   - `shadow captured from real cloud (serverHost rewritten to us)`
+4. **Make one test call** from the street panel. The snapshot upload path gets
+   exercised and you should see `DOORBELL CALL detected` and `snapshot saved`.
+5. Check it captured everything: open `http://<HA-IP>:8099/status` — you want
+   `"have_discovery": true`, `"have_shadow": true` and a non-empty `"devid"`.
+
+## 4. Go offline (the normal running mode)
+
+1. Add-on → Configuration → set `mode: offline`.
+2. **Restart** the add-on.
+3. The monitor's connection drops on restart and re-links within ~10 s to a few
+   minutes. Confirm with `http://<HA-IP>:8099/status`:
+   `"mode": "offline"` and `"reconnect_age"` a small, growing number.
+
+From now on the add-on never contacts the internet. The captured discovery +
+shadow live only in `/data` (git-ignored). Keep a backup of that folder.
+
+## 5. Home Assistant entities
+
+**Phase 2 (in progress):** the `golmar_local` HACS integration will add, with no
+YAML:
+
+- an **event** entity for the doorbell (fires on a call),
+- an **image** entity with the caller snapshot,
+- a **camera** for live video,
+- a **button** to open the door,
+- a **binary_sensor** for the call state.
+
+Until it lands, you can wire it by hand against the add-on's control API:
+
+- `GET http://<HA-IP>:8099/ring` → `ON`/`OFF` (call in progress).
+- `GET http://<HA-IP>:8099/last.jpg` → last caller snapshot (JPEG).
+- `GET http://<HA-IP>:8099/reconnect_age` → seconds since the last MQTT re-link.
+- `GET http://<HA-IP>:8099/wake` → ask the monitor to open its video channel.
+- `GET http://<HA-IP>:8099/status` → JSON health.
+
+A minimal manual setup: a `command_line` binary sensor polling `/ring`, and an
+automation that, on `ON`, fetches `/last.jpg` and sends a notification.
+**Note the race:** the call event arrives ~0.3 s *before* the snapshot upload
+finishes, so wait ~2 s (and retry until the JPEG is non-empty) before reading
+`/last.jpg`.
+
+## Troubleshooting
+
+- **Monitor won't re-link after an add-on restart** (`reconnect_age` stays
+  `99999` for many minutes): toggle the monitor's **Wi-Fi** off/on. A full power
+  cycle is a last resort. Avoid restarting the add-on repeatedly in a row.
+- **TLS FAILED (monitor rejects cert)** in the log: delete `/data/cert.pem` and
+  `/data/key.pem` and restart so a fresh cert is generated.
+- **No doorbell event on a call**: confirm `mode: offline`, `devid` is set
+  (`/status`), and that you completed bootstrap (`have_shadow: true`). Set
+  `verbose: true` temporarily to see the MQTT traffic in the log.
+- **Snapshot missing from the notification**: you probably read `/last.jpg` too
+  early — add the ~2 s wait + retry described above.

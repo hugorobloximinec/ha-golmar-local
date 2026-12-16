@@ -1,0 +1,32 @@
+# === NUNCA publicar datos/secretos del dispositivo ni de la nube ===
+# Certificados generados en casa del usuario
+*.pem
+*.key
+*.crt
+*.csr
+# Datos capturados del propio aparato (contienen IDs y credenciales AWS)
+iot_responses.json
+discovery_cache.bin
+device.json
+qv_tuning.json
+client.pem
+client.key
+# Capturas / logs / imágenes de llamadas
+capture.log
+capture.log.*
+calls/
+uploads/
+*.jpg
+*.jpeg
+*.png
+!**/brands/**/*.png
+!docs/img/*.png
+# Opciones de ejecución del add-on (pueden llevar rutas/red locales)
+options.json
+/data/
+# Varios
+__pycache__/
+*.pyc
+.DS_Store
+*.bak
+*.bak-*
