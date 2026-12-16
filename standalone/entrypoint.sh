@@ -15,14 +15,17 @@ UP="${UPSTREAM_DNS:-1.1.1.1}"
 if [ ! -f "$CERT" ] || [ ! -f "$KEY" ]; then
     echo "Generating self-signed TLS certificate (first run)..."
     openssl req -x509 -newkey rsa:2048 -nodes \
-        -keyout "$KEY" -out "$CERT" -days 3650 -subj "/CN=$DHOST" >/dev/null 2>&1
+        -keyout "$KEY" -out "$CERT" -days 3650 -subj "/CN=$DHOST" \
+        -addext "subjectAltName=DNS:$DHOST,DNS:$BHOST,DNS:*.qvcloud.net,DNS:*.amazonaws.com,DNS:*.aliyuncs.com" >/dev/null 2>&1
 fi
 
 if [ "$DNS_SERVER" = "true" ] || [ "$DNS_SERVER" = "1" ]; then
     HOSTIP="${SERVER_IP:-$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')}"
-    echo "Built-in DNS: $DHOST and $BHOST -> $HOSTIP (forwarding rest to $UP)"
-    printf 'no-resolv\nno-hosts\nserver=%s\naddress=/%s/%s\naddress=/%s/%s\n' \
-        "$UP" "$DHOST" "$HOSTIP" "$BHOST" "$HOSTIP" > /etc/dnsmasq.conf
+    echo "Built-in DNS: $DHOST, $BHOST and the cloud object store -> $HOSTIP (forwarding rest to $UP)"
+    # The call snapshot is uploaded to the vendor's object store (AWS S3 / Aliyun
+    # OSS); catch those too so the photo reaches the fake-S3 with no extra rewrite.
+    printf 'no-resolv\nno-hosts\nserver=%s\naddress=/%s/%s\naddress=/%s/%s\naddress=/amazonaws.com/%s\naddress=/aliyuncs.com/%s\n' \
+        "$UP" "$DHOST" "$HOSTIP" "$BHOST" "$HOSTIP" "$HOSTIP" "$HOSTIP" > /etc/dnsmasq.conf
     dnsmasq --conf-file=/etc/dnsmasq.conf --keep-in-foreground &
 fi
 

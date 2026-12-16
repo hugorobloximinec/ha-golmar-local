@@ -75,18 +75,30 @@ add-on listens, because of host networking). The two the *monitor* uses:
 |---|---|
 | `golmar.qvcloud.net` | Home Assistant host IP |
 | `mqttsr1.qvcloud.net` | Home Assistant host IP |
+| your object-store host (see note) | Home Assistant host IP |
 
 In **AdGuard Home**: Filters → DNS rewrites → add each hostname → your HA IP.
 Make sure the monitor actually uses this DNS server (it should, if it gets DNS
 from your router/DHCP pointing at AdGuard/Pi-hole).
 
+> **Needed for the caller snapshot.** On a call the monitor uploads the photo
+> over HTTPS to its cloud **object store**, *not* to `golmar.qvcloud.net`. That
+> host is device-specific: it's the `serverHost` in your captured shadow, e.g.
+> `<bucket>.s3.<region>.amazonaws.com` (AWS S3, EU devices) or a `*.aliyuncs.com`
+> host (Aliyun OSS, CN devices). Add a rewrite for **that** host too or the photo
+> never reaches the add-on's fake-S3. The call event and live video still work
+> without it — only the snapshot is affected. The built-in DNS below handles this
+> for you, which is the easy way to not get it wrong.
+
 > You do **not** need to redirect the app/login hostnames (`r1-*-sec`,
 > `oauth2r*`, `tdkopenapir*`, …). The *monitor* only uses the two above.
 
-> **No AdGuard/Pi-hole?** Enable the add-on's **built-in DNS** instead: set
-> `dns_server: true`. The add-on then answers those two hostnames → itself and
-> forwards everything else. Point your router's (or just the monitor's) DNS at
-> the Home Assistant host, and skip the manual rewrites above. (Needs port 53.)
+> **No AdGuard/Pi-hole? (recommended, and simplest)** Enable the add-on's
+> **built-in DNS** instead: set `dns_server: true`. The add-on then answers the
+> vendor hostnames **and the cloud object store** (AWS S3 / Aliyun OSS, for the
+> snapshot) → itself, and forwards everything else. Point your router's (or just
+> the monitor's) DNS at the Home Assistant host, and skip the manual rewrites
+> above — including the device-specific object-store host. (Needs port 53.)
 
 ## 3. Bootstrap (one time): capture your device's data
 

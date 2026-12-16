@@ -49,6 +49,7 @@ The add-on uses host networking and must be able to bind **port 443**.
 | `video_channel` | `1` | **Live video.** Camera channel (`idc`) for the live stream. |
 | `video_stream` | `2` | Sub-stream selector (`ids`): `2` = "low" (CIF). Try `1` for the main stream. |
 | `stream_port` | `34567` | The monitor's local video port (hard-coded on these units; rarely changed). |
+| `video_audio` | `true` | Mux the door station's audio (G.711 A-law → AAC) into the live stream so you can hear the caller. Set `false` for video only. |
 
 > **Door open** is a direct local HTTPS unlock (`/tdkcgi`) to the monitor — no
 > cloud, no vendor code. The monitor only answers while awake, so `/open` wakes it
@@ -60,9 +61,10 @@ The add-on uses host networking and must be able to bind **port 443**.
 > **Live video** uses the same `device_password`: the add-on reads a per-session
 > key from the monitor over its local CGI, opens the monitor's own video protocol
 > (port `34567`, clean-room reimplementation) and serves it as MPEG-TS at
-> `/stream.ts`; the integration exposes it as a **camera**. On demand and **one
-> viewer at a time** (the monitor has a single media slot). Needs `ffmpeg` +
-> `cryptography`, both bundled in the image.
+> `/stream.ts`, **with the caller's audio** (the station's G.711 A-law transcoded
+> to AAC; turn it off with `video_audio: false`); the integration exposes it as a
+> **camera**. On demand and **one viewer at a time** (the monitor has a single
+> media slot). Needs `ffmpeg` + `cryptography`, both bundled in the image.
 
 ## Typical flow
 

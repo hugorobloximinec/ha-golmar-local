@@ -21,7 +21,10 @@ private and backed up, and never commit it.
 
 - **Option A — host networking** (default in the compose file): simplest, but the
   host must have **port 443 free**. Point your DNS rewrites for
-  `golmar.qvcloud.net` and `mqttsr1.qvcloud.net` at the host IP.
+  `golmar.qvcloud.net` and `mqttsr1.qvcloud.net` at the host IP. For the call
+  snapshot, also rewrite your device's object-store host (the `serverHost` in the
+  captured shadow, e.g. `<bucket>.s3.<region>.amazonaws.com`), or just use the
+  built-in DNS below, which handles it for you.
 - **Option B — macvlan / dedicated IP**: the container gets its own LAN IP, so
   443 never clashes. Edit the commented `networks:` block (parent interface,
   subnet, gateway and `ipv4_address`), and point your DNS rewrites at that IP.
@@ -31,7 +34,8 @@ private and backed up, and never commit it.
 ## Built-in DNS (optional)
 
 Set `DNS_SERVER: "true"` to make the container answer the vendor hostnames
-itself and forward everything else to `UPSTREAM_DNS`. Then point your clients'
+**and the cloud object store** (AWS S3 / Aliyun OSS, for the call snapshot)
+itself, and forward everything else to `UPSTREAM_DNS`. Then point your clients'
 (or the monitor's) DNS at this container instead of maintaining AdGuard/Pi-hole
 rewrites. Needs port 53.
 

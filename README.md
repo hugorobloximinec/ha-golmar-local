@@ -50,7 +50,8 @@ They focus on **opening the door**, and do it well. What this project adds on to
 - **Doorbell call events + the caller's snapshot.** You get an `event` on every
   call and the caller's photo as an `image`, captured locally — something the
   others list as "not yet" or don't offer.
-- **Live video**, as a `camera` entity: a clean-room local stream, no cloud.
+- **Live video with the caller's audio**, as a `camera` entity: a clean-room
+  local stream, no cloud.
 - **Local door opening** as well, like the local-mode projects.
 
 In short: the existing integrations are a great fit if you only want a **local
@@ -88,10 +89,11 @@ access in Home Assistant.
 ```
  Street panel ──G2+ bus──> Monitor ────────────────┐  (monitor thinks it has cloud)
                                                    │
-   DNS *.qvcloud.net ──rewrite──> Golmar Local Cloud add-on
+   DNS *.qvcloud.net + object store ──rewrite──> Golmar Local Cloud add-on
                                    ├─ 443        TLS discovery (/mst/query)
                                    ├─ 1882/1884  MQTT broker (emulated)
                                    ├─ 443 PUT    fake-S3: receives the snapshot
+                                   │             (object-store host, e.g. *.amazonaws.com)
                                    └─ 8099       HTTP control API
                                                    │
    Home Assistant ── golmar_local integration ─────┘
