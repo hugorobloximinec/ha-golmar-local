@@ -146,8 +146,9 @@ It adds, with no YAML:
   "Opening the door" below),
 - diagnostic sensors (reconnect age, mode, device id).
 
-> **Live video** is LAN-direct to the monitor and is handled by a companion
-> integration, not by this one. **Door-opening** is built in (below).
+> **Door-opening** is built in (see "Opening the door" below). **Live video** is
+> not a camera entity yet — see "Live video (experimental)" for the clean RTSP
+> approach to try on your unit.
 
 ## 6. Opening the door (optional)
 
@@ -186,6 +187,29 @@ automation that, on `ON`, fetches `/last.jpg` and sends a notification.
 **Note the race:** the call event arrives ~0.3 s *before* the snapshot upload
 finishes, so wait ~2 s (and retry until the JPEG is non-empty) before reading
 `/last.jpg`.
+
+## 7. Live video (experimental, to confirm on your unit)
+
+Not shipped as a camera yet, but here's the **clean, vendor-code-free** path to
+try. These monitors use the proprietary port **34567** (XMeye/DVRIP family) for
+their app, but many XMeye-based devices *also* expose a standard **RTSP** stream
+on port **554** — and the local interfaces only open while the monitor is awake.
+
+So, with the add-on running and a call active (or right after pressing **Wake
+video** / `GET /wake`), try a standard RTSP URL against the monitor's IP, e.g.:
+
+```
+rtsp://<user>:<device_password>@<monitor_ip>:554/user=<user>_password=<device_password>_channel=1_stream=0.sdp
+```
+
+If a player (VLC/ffprobe/go2rtc) gets a picture, you have a fully local, standard
+feed: add it as a **Generic Camera** or via **go2rtc** (keep it woken with the
+Wake button/automation). If port 554 never opens — only 34567 — a clean feed
+needs the proprietary protocol, which is out of scope here; use a companion
+integration for video in that case.
+
+> Help wanted: if you confirm the exact RTSP URL for your model, please open an
+> issue so this can become a first-class camera entity.
 
 ## Troubleshooting
 
