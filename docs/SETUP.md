@@ -165,6 +165,12 @@ request to its `/tdkcgi` endpoint on your LAN, with no cloud and no vendor code.
 3. Press it to open. Because the monitor only answers while awake, `/open` wakes
    it and waits for its port first, so it can take a few seconds.
 
+> **Where to find `device_password`:** it's your monitor's **bind code** — the
+> short (~8-character) code on the device's **QR label** used to pair it in the
+> **Quvii / G2Call+** app (also shown in the app under the device's details). It
+> is *not* your Quvii/Golmar account password. The same value powers both the
+> door unlock and the live video below.
+
 > The monitor's password is hashed (SHA-256) before it's sent, matching the
 > device's CGI. If your unit rejects it, try `door_password_sha256: false`.
 > Security: anyone who can reach the add-on's port 8099 can trigger `/open`, so

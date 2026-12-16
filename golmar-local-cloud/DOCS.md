@@ -31,7 +31,7 @@ bind **port 443**.
 | `wake_seconds` | `90` | Duration of a video "wake" window. |
 | `puback` | `true` | Acknowledge the monitor's QoS1 publishes. |
 | `verbose` | `false` | Log full MQTT/HTTP traffic (for debugging). |
-| `device_password` | (empty) | **Door open.** Your monitor's device password. Leave empty to disable the open-door feature. When set, the add-on exposes `/open` and the integration adds an **Open door** button. |
+| `device_password` | (empty) | **Door open + live video.** Your monitor's **bind code** — the ~8-char code on the device's QR label / shown in the Quvii/G2Call+ app under the device details (not your account password). Leave empty to disable both features. When set, the add-on exposes `/open` and `/stream.ts` and the integration adds an **Open door** button and a **camera**. |
 | `monitor_ip` | (auto) | The door station monitor's LAN IP (for the local unlock). Auto-detected from the device's connection if empty. |
 | `door_channel` | `1` | Door/channel number passed to the unlock command. |
 | `lock_number` | `1` | Lock number passed to the unlock command. |
