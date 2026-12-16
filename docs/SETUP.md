@@ -5,6 +5,27 @@ local one, with a doorbell push + snapshot in Home Assistant.
 
 > Read [LEGAL.md](LEGAL.md) first. Use only with your own hardware.
 
+## Overview — two parts, installed in this order
+
+This project has **two** components. You need both:
+
+1. **Add-on — _Golmar Local Cloud_** (the engine): emulates the Golmar/Quvii
+   cloud. The door station talks to *it* instead of the internet. Install and
+   **start** this **first**.
+2. **Integration — _Golmar Local_** (the Home Assistant side): creates the
+   entities (doorbell event, snapshot, …) by reading the add-on's control API on
+   port `8099`. Install this **second** — when you add it, it asks for that
+   control API (Host = your Home Assistant host IP, Port = `8099`).
+
+The full flow is: **install add-on → start it → DNS rewrites → bootstrap
+(power-cycle the door station once) → it goes offline → install the integration
+→ test a call.** Each step is below.
+
+> **A one-time door-station reboot is required.** During bootstrap the add-on can
+> only capture your device's discovery blob and IoT shadow while the monitor
+> *re-provisions*, which happens when it **boots**. Plan to be able to
+> **power-cycle the door station** once (see step 3).
+
 ## 0. What you need
 
 - Home Assistant OS / Supervised (so you can install add-ons).
@@ -64,11 +85,20 @@ IoT shadow by proxying to the real cloud once.
    `upstream_dns: 1.1.1.1` lets the add-on reach the real cloud even though your
    DNS now points the vendor hostnames at the add-on.
 2. **Start** the add-on and open its **Log**.
-3. Reconnect the monitor so it re-provisions: on the monitor, toggle its Wi-Fi
-   off/on (or briefly power-cycle it). Watch the log for:
+3. **Power-cycle the door station** (unplug the monitor that has the network/Wi-Fi
+   connection for ~10 s, then power it back on). This is the key step: the monitor
+   fetches its discovery blob and IoT shadow **when it boots**, and the add-on
+   captures them as they pass through. Watch the log for:
    - `discovery captured from real cloud and cached`
    - `learned device id from topic ...`
    - `shadow captured from real cloud (serverHost rewritten to us)`
+
+   > **Why a full reboot, not just a Wi-Fi toggle?** A plain MQTT reconnect (what
+   > a Wi-Fi toggle or an add-on restart causes) only re-learns the **device id**
+   > — you'll see `devid` fill in at `/status` but `have_discovery` and
+   > `have_shadow` stay `false`. The discovery query (HTTPS) and the shadow fetch
+   > only happen on a **boot/provision**, so a power-cycle is what completes
+   > bootstrap.
 4. **Make one test call** from the street panel. The snapshot upload path gets
    exercised and you should see `DOORBELL CALL detected` and `snapshot saved`.
 5. When all three are captured you'll see `BOOTSTRAP COMPLETE … Now serving
@@ -90,12 +120,21 @@ of that folder.
 
 ## 5. Home Assistant entities (the `golmar_local` integration)
 
+You can install this **as soon as the add-on is started** (even before bootstrap
+finishes — it will simply report `mode: bootstrap` until you complete step 3).
+
 Install the integration via **HACS** (Custom repositories → add this repo as an
-*Integration* → install → restart). The add-on announces itself, so **Golmar
-Local** is usually **offered automatically** under Settings → Devices & services
-(just confirm). If not, add it manually (**Add integration → Golmar Local**) and
-enter the add-on host (usually your Home Assistant host) and port `8099`. It adds,
-with no YAML:
+*Integration* → install → **restart Home Assistant**). The add-on announces
+itself, so **Golmar Local** is usually **offered automatically** under Settings →
+Devices & services (just confirm). If not, add it manually (**Add integration →
+Golmar Local**); its first screen asks for the add-on's **control API**:
+
+| Field | Value |
+|---|---|
+| Host | your **Home Assistant host IP** (e.g. `192.168.1.x`; `homeassistant.local` also works) |
+| Port | `8099` |
+
+It adds, with no YAML:
 
 - an **event** entity for the doorbell (fires on a call) — pair it with HA's
   native doorbell notifications,

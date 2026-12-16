@@ -84,12 +84,14 @@ Integration, via HACS / the **Marketplace**:
 2. Point the vendor hostnames at your Home Assistant host IP — either via your
    own DNS (AdGuard Home / Pi-hole / router), or by enabling the add-on's
    **built-in DNS** (`dns_server: true`) and pointing your clients at the host.
-3. Start the add-on (default `mode: bootstrap`) and make one test call. It
-   captures your device's data and **switches to offline automatically** (and
-   stays offline across restarts).
+3. Start the add-on (default `mode: bootstrap`), then **power-cycle the door
+   station once** so it re-provisions: the add-on captures your device's data and
+   **switches to offline automatically** (and stays offline across restarts). A
+   plain Wi-Fi/MQTT reconnect isn't enough — it needs a boot. Then make a test
+   call.
 4. Add the **Golmar Local** integration — it is usually **offered automatically**
-   (the add-on announces itself); otherwise add it via HACS and point it at the
-   add-on host + port 8099.
+   (the add-on announces itself); otherwise add it via HACS and point it at your
+   Home Assistant host IP + port `8099`.
 
 Can't free port 443 on the HA host, or prefer a dedicated LAN IP (e.g. a NAS)?
 Use the standalone deployment: **[standalone/](standalone/README.md)**.
