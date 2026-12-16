@@ -164,6 +164,11 @@ It adds, with no YAML:
 > and "Live video" below): a local, clean-room reimplementation of the monitor's
 > own protocols — no cloud, no vendor code.
 
+> **Integration icon.** The brand icon ships inside the integration
+> (`custom_components/golmar_local/brand/`) and shows up automatically on **Home
+> Assistant 2026.3+** (no `home-assistant/brands` entry needed). On older versions
+> the integration simply shows a generic icon — everything else works the same.
+
 ## 6. Opening the door (optional)
 
 The add-on can send the monitor a **local unlock** command — a direct HTTPS
