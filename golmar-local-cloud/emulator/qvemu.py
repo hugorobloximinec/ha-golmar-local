@@ -1204,10 +1204,19 @@ def handle_stream(c):
             _http_reply(c, "503 Service Unavailable",
                         f"video unavailable ({e}); ffmpeg/cryptography missing\n".encode())
             return
+        # Send the 200 headers NOW, before waking the monitor. HA's stream
+        # worker (libav) times out the HTTP *open* if the response headers are
+        # withheld during the ~5-20 s wake, then errors and restarts, re-waking
+        # in a loop that never produces a segment. With the headers sent up
+        # front the connection stays open and libav simply waits for the
+        # MPEG-TS body once the monitor is up. After this point we can no longer
+        # send an HTTP error code: on failure we just close (client sees EOF).
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
+                  b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
         _wake_until = time.time() + WAKE_SECONDS
         log("*** STREAM request: waking monitor ***")
         if not _wait_tcp(host, STREAM_PORT, 20):
-            _http_reply(c, "504 Gateway Timeout", b"monitor asleep (no stream port)\n")
+            vlog("stream: monitor asleep (no stream port)")
             return
         key = None
         for _ in range(6):
@@ -1219,7 +1228,7 @@ def handle_stream(c):
                 break
             time.sleep(1)
         if not key:
-            _http_reply(c, "502 Bad Gateway", b"could not read stream key\n")
+            vlog("stream: could not read stream key")
             return
         audio_on = VIDEO_AUDIO
         aud_w = None
@@ -1241,8 +1250,6 @@ def handle_stream(c):
             stderr=subprocess.DEVNULL, pass_fds=(aud_r,) if audio_on else ())
         if audio_on:
             os.close(aud_r)  # the child owns the read end now
-        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
-                  b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
 
         # Video and audio reach ffmpeg over two separate pipes, each drained by
         # its OWN writer thread fed from a bounded queue. This matters: with a
