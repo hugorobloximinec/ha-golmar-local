@@ -1,0 +1,246 @@
+"""Clean-room LAN live-video client for Golmar/Quvii door stations (port 34567).
+
+This is an independent reimplementation of the monitor's local TCP live-video
+contract, written from scratch for interoperability with hardware the operator
+owns. It contains no vendor code: only the observable wire facts needed to ask
+an already-paired monitor, over the LAN, for the H.264 stream it already serves.
+
+Nothing here talks to any cloud. The per-session stream key is read from the
+monitor itself over its local CGI (`get.device.streamkey`), the same HTTPS
+endpoint used to open the door, so the whole path stays offline.
+
+Wire summary (all little-endian; AES-256-CBC, IV = b"0"*16, key = stream key):
+  * setup   : send 32 bytes [0xA9, 0, ...]; reply[0]==0xA9, reply[10]==2 (AES-256).
+  * play    : 32-byte header + body + sha256(header+body), header & body each
+              AES-encrypted; body = b"adminapp2&&" + sha256(device_pw) + b"\\0" +
+              b"/mode=real&idc=<ch>&ids=<stream>&ap=2" + b"\\0".
+  * reply   : command packet type in {1,12,13,17,0xAA}; raw[11]==0 => accepted.
+  * media   : packet types 0xA0..0xA3; first 32 bytes AES-encrypted, remainder is
+              plaintext. Concatenated media bytes carry 20-byte "cpacket" frames
+              (b"\\x00\\x00\\x01" + type 0xE0..0xEA + uint32 length at [4:8]); each
+              frame body is Annex-B H.264 (video) or G.711 (audio, skipped here).
+
+Requires the `cryptography` package for AES; the rest is the standard library.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import socket
+import ssl
+import struct
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from typing import Callable, Iterable, Optional
+
+STREAM_PORT = 34567
+_IV = b"0" * 16
+_SETUP = bytes([0xA9] + [0] * 31)
+
+_CP_HEADER_LEN = 0x14
+_PLAY_REPLY_TYPES = {1, 12, 13, 17, 0xAA}
+_MEDIA_TYPES = {0xA0, 0xA1, 0xA2, 0xA3}
+
+
+def _aes():
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    return Cipher, algorithms, modes
+
+
+def _enc(data: bytes, key: bytes) -> bytes:
+    Cipher, algorithms, modes = _aes()
+    enc = Cipher(algorithms.AES(key), modes.CBC(_IV)).encryptor()
+    return enc.update(data) + enc.finalize()
+
+
+def _dec(data: bytes, key: bytes) -> bytes:
+    Cipher, algorithms, modes = _aes()
+    dec = Cipher(algorithms.AES(key), modes.CBC(_IV)).decryptor()
+    return dec.update(data) + dec.finalize()
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def fetch_stream_key(
+    host: str,
+    device_password: str,
+    *,
+    scheme: str = "https",
+    port: int = 443,
+    timeout: float = 10.0,
+) -> Optional[str]:
+    """Read the monitor's current 32-byte stream key over its local CGI.
+
+    Returns the key string, or None if the monitor did not answer with one.
+    The monitor only serves its CGI while awake, so wake it first.
+    """
+    env = ET.Element("envelope")
+    body = ET.SubElement(env, "body")
+    ET.SubElement(body, "command").text = "get.device.streamkey"
+    ET.SubElement(body, "content")
+    header = ET.SubElement(env, "header")
+    ET.SubElement(header, "password").text = _sha(device_password)
+    ET.SubElement(header, "passwordencode").text = "1"
+    ET.SubElement(header, "security").text = "username"
+    ET.SubElement(header, "username").text = "adminapp2"
+    xml = b'<?xml version="1.0" encoding="utf-8"?>' + ET.tostring(env)
+    req = urllib.request.Request(
+        f"{scheme}://{host}:{port}/tdkcgi",
+        data=xml,
+        headers={"Content-Type": "application/xml"},
+        method="POST",
+    )
+    ctx = ssl._create_unverified_context() if scheme == "https" else None
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        root = ET.fromstring(r.read())
+    return root.findtext(".//key")
+
+
+def _build_play(device_password: str, channel: int, stream: int, key: bytes) -> bytes:
+    auth = _sha(device_password)  # LAN stream auth = sha256(device password)
+    body = (
+        b"adminapp2&&"
+        + auth.encode("ascii")
+        + b"\x00"
+        + f"/mode=real&idc={channel}&ids={stream}&ap=2".encode("ascii")
+        + b"\x00"
+    )
+    raw = len(body)
+    padded = ((raw + 32 + 15) // 16) * 16
+    h = bytearray(32)
+    h[0] = 0x01
+    h[1:9] = struct.pack("<Q", int(time.time()))
+    h[9:11] = struct.pack("<H", padded)
+    h[11:13] = struct.pack("<H", raw)
+    h[0x0D] = channel & 0xFF
+    h[0x0E] = (channel >> 8) & 0xFF
+    h[0x0F] = 1  # play_param
+    h[0x10] = (stream - 1) & 0xFF
+    trailer = hashlib.sha256(bytes(h) + body).digest()
+    blob = body + trailer
+    blob += b"\x00" * (padded - len(blob))
+    return _enc(bytes(h), key) + _enc(blob, key)
+
+
+def _build_keepalive(key: bytes) -> bytes:
+    """Empty play packet (type 0, play_param 0) that keeps the session alive."""
+    h = bytearray(32)
+    h[1:9] = struct.pack("<Q", int(time.time()))
+    h[9:11] = struct.pack("<H", 32)  # just the sha256 trailer, padded
+    trailer = hashlib.sha256(bytes(h)).digest()
+    return _enc(bytes(h), key) + _enc(trailer, key)
+
+
+def _recv_exact(sock: socket.socket, n: int, deadline: float) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return bytes(buf)
+        sock.settimeout(remaining)
+        try:
+            chunk = sock.recv(n - len(buf))
+        except socket.timeout:
+            return bytes(buf)
+        if not chunk:
+            return bytes(buf)
+        buf += chunk
+    return bytes(buf)
+
+
+def _iter_video_frames(buf: bytearray) -> Iterable[bytes]:
+    """Yield Annex-B H.264 bodies for each complete video cpacket in buf, then
+    delete the consumed bytes from buf (keeping any trailing partial frame)."""
+    off = 0
+    while off + _CP_HEADER_LEN <= len(buf):
+        if buf[off : off + 3] != b"\x00\x00\x01" or not (0xE0 <= buf[off + 3] <= 0xEA):
+            off += 1  # resync on noise
+            continue
+        frame_len = int.from_bytes(buf[off + 4 : off + 8], "little")
+        total = frame_len + _CP_HEADER_LEN
+        if frame_len <= 0 or off + total > len(buf):
+            break  # wait for the rest of this frame
+        width = int.from_bytes(buf[off + 16 : off + 18], "little")
+        height = int.from_bytes(buf[off + 18 : off + 20], "little")
+        payload = bytes(buf[off + _CP_HEADER_LEN : off + total])
+        if 0 < width <= 4096 and 0 < height <= 2160:  # video only; skip audio frames
+            yield payload
+        off += total
+    if off:
+        del buf[:off]
+
+
+def stream_h264(
+    host: str,
+    device_password: str,
+    stream_key: str,
+    *,
+    channel: int = 1,
+    stream: int = 2,
+    on_data: Callable[[bytes], None],
+    should_stop: Callable[[], bool],
+    keepalive_interval: float = 8.0,
+    connect_timeout: float = 4.0,
+    read_timeout: float = 6.0,
+) -> str:
+    """Open one LAN live session and push Annex-B H.264 to on_data until
+    should_stop() is true, the peer closes, or playback is rejected.
+
+    Returns a short reason string describing why it stopped.
+    """
+    key = stream_key.encode("utf-8")[:32].ljust(32, b"\x00")
+    sock = socket.create_connection((host, STREAM_PORT), timeout=connect_timeout)
+    try:
+        sock.sendall(_SETUP)
+        setup = _recv_exact(sock, 32, time.time() + connect_timeout)
+        if len(setup) < 32 or setup[0] != 0xA9:
+            return "setup rejected"
+        if setup[10] != 2:
+            return "unexpected crypto profile"
+        sock.sendall(_build_play(device_password, channel, stream, key))
+
+        buf = bytearray()
+        accepted = False
+        last_keepalive = time.time()
+        while not should_stop():
+            deadline = time.time() + read_timeout
+            hdr = _recv_exact(sock, 32, deadline)
+            if len(hdr) < 32:
+                return "no data (asleep?)" if not accepted else "stream ended"
+            ph = _dec(hdr, key)
+            ptype = ph[0]
+            cps = int.from_bytes(ph[9:11], "little")
+            mps = int.from_bytes(ph[11:15], "little")
+            is_media = ptype in _MEDIA_TYPES
+            want = mps if is_media else cps
+            if not (0 < want <= 5 * 1024 * 1024):
+                continue
+            payload = _recv_exact(sock, want, deadline)
+            if len(payload) < want:
+                return "truncated payload"
+            if ptype in _PLAY_REPLY_TYPES:
+                if ph[11] != 0:
+                    return f"play rejected (status {ph[11]})"
+                accepted = True
+            elif is_media:
+                data = (_dec(payload[:cps], key) + payload[cps:]) if cps else payload
+                buf += data
+                for frame in _iter_video_frames(buf):
+                    on_data(frame)
+            now = time.time()
+            if accepted and keepalive_interval and now - last_keepalive >= keepalive_interval:
+                try:
+                    sock.sendall(_build_keepalive(key))
+                except OSError:
+                    return "keepalive failed"
+                last_keepalive = now
+        return "stopped"
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass

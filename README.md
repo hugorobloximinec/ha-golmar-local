@@ -35,7 +35,7 @@ access in Home Assistant.
                                    └─ 8099       HTTP control API
                                                    │
    Home Assistant ── golmar_local integration ─────┘
-       event (doorbell) · image (snapshot) · binary_sensor (call) · button (wake) · diagnostics
+       event (doorbell) · image (snapshot) · binary_sensor (call) · camera (live) · open-door · diagnostics
 ```
 
 Two pieces, in this one repo:
@@ -46,16 +46,15 @@ Two pieces, in this one repo:
 - **`custom_components/golmar_local/`** — a **HACS integration** that talks to the
   add-on's control API and exposes native entities with no YAML: an `event`
   (doorbell), an `image` (caller snapshot), a `binary_sensor` (call in progress),
-  a `button` (wake the video channel), an **Open door** button (when a device
-  password is set) and diagnostic sensors.
+  a `button` (wake the video channel), an **Open door** button and a **camera**
+  (live video) when a device password is set, and diagnostic sensors.
 
-> **Door-opening** is built in: set a `device_password` and the add-on sends the
-> monitor a local unlock (`/tdkcgi`) on your LAN — no cloud, no vendor code — and
-> the integration adds an **Open door** button.
->
-> **Live video** is LAN-direct to the monitor and is still out of scope here (a
-> companion integration handles the camera stream). This project is the
-> *local-cloud* side: the doorbell event, the snapshot, and the door release.
+> **Door-opening** and **live video** are both built in: set a `device_password`
+> and the add-on sends the monitor a local unlock (`/tdkcgi`) and serves its live
+> H.264 (local port `34567`, muxed to MPEG-TS) — both on your LAN, no cloud and no
+> vendor code — while the integration adds an **Open door** button and a **camera**
+> entity. The live stream reads its per-session key from the monitor over the
+> local CGI, so it stays fully offline.
 
 ### The key technical points
 
@@ -107,8 +106,9 @@ Full, step-by-step instructions: **[docs/SETUP.md](docs/SETUP.md)**.
 - Reverse-engineered and tested against **ART4HW / G2Call+**. Other Quvii models
   or firmware versions may differ (event codes, topics, cert behaviour). Treat as
   **experimental** and report what you find.
-- The live-video and local door-open paths are LAN-direct to the monitor; this
-  repo focuses on the local-cloud side (doorbell event + snapshot + wake).
+- The live-video and local door-open paths talk **LAN-direct** to the monitor
+  (ports `34567` / `443`), reimplemented clean-room; the local-cloud emulation
+  (doorbell event + snapshot + MQTT) is separate. All of it is local, no cloud.
 
 ## License
 

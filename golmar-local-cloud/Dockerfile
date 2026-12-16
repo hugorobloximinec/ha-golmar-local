@@ -1,11 +1,13 @@
 ARG BUILD_FROM
 FROM ${BUILD_FROM}
 
-# Pure-stdlib emulator; python3 + openssl (self-signed cert) + iproute2 (host IP)
-# + dnsmasq (optional built-in DNS).
-RUN apk add --no-cache python3 openssl iproute2 dnsmasq
+# Emulator core is stdlib-only; python3 + openssl (self-signed cert) + iproute2
+# (host IP) + dnsmasq (optional built-in DNS). ffmpeg + py3-cryptography add the
+# optional live-video path (/stream.ts); the rest works without them.
+RUN apk add --no-cache python3 openssl iproute2 dnsmasq ffmpeg py3-cryptography
 
 COPY emulator/qvemu.py /opt/qvemu.py
+COPY emulator/qvvideo.py /opt/qvvideo.py
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 

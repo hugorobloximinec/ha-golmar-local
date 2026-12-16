@@ -51,6 +51,19 @@ class GolmarLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _url(self, path: str) -> str:
         return f"http://{self._host}:{self._port}{path}"
 
+    @property
+    def host(self) -> str:
+        return self._host
+
+    @property
+    def port(self) -> int:
+        return self._port
+
+    @property
+    def stream_url(self) -> str:
+        """HTTP MPEG-TS live stream served by the add-on (on demand)."""
+        return self._url("/stream.ts")
+
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             async with self._session.get(

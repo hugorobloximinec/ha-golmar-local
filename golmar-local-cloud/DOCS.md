@@ -36,6 +36,9 @@ bind **port 443**.
 | `door_channel` | `1` | Door/channel number passed to the unlock command. |
 | `lock_number` | `1` | Lock number passed to the unlock command. |
 | `door_password_sha256` | `true` | Hash the body password with SHA-256 (required by most monitors). Set `false` only if yours expects a plain password. |
+| `video_channel` | `1` | **Live video.** Camera channel (`idc`) for the live stream. |
+| `video_stream` | `2` | Sub-stream selector (`ids`): `2` = "low" (CIF). Try `1` for the main stream. |
+| `stream_port` | `34567` | The monitor's local video port (hard-coded on these units; rarely changed). |
 
 > **Door open** is a direct local HTTPS unlock (`/tdkcgi`) to the monitor — no
 > cloud, no vendor code. The monitor only answers while awake, so `/open` wakes it
@@ -43,6 +46,13 @@ bind **port 443**.
 > **reload the Golmar Local integration** (or restart HA) for the button to appear.
 > Treat the control API as LAN-trusted: anyone who can reach port 8099 can ring
 > `/open`.
+>
+> **Live video** uses the same `device_password`: the add-on reads a per-session
+> key from the monitor over its local CGI, opens the monitor's own video protocol
+> (port `34567`, clean-room reimplementation) and serves it as MPEG-TS at
+> `/stream.ts`; the integration exposes it as a **camera**. On demand and **one
+> viewer at a time** (the monitor has a single media slot). Needs `ffmpeg` +
+> `cryptography`, both bundled in the image.
 
 ## Typical flow
 
@@ -57,9 +67,10 @@ offered automatically under Settings → Devices & services (no manual host/port
 
 ## Control API (port 8099)
 
-`/ring`, `/last.jpg`, `/reconnect_age`, `/wake`, `/status`, and `/open` (door
-unlock, only when `device_password` is set). Used by the `golmar_local`
-integration (and usable from manual automations).
+`/ring`, `/last.jpg`, `/reconnect_age`, `/wake`, `/status`, `/open` (door
+unlock) and `/stream.ts` (live MPEG-TS) — the last two only when
+`device_password` is set. Used by the `golmar_local` integration (and usable from
+manual automations or as a Generic Camera / go2rtc source).
 
 ## Data & privacy
 

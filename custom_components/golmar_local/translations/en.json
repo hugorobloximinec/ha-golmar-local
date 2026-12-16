@@ -49,6 +49,9 @@
       "wake": { "name": "Wake video" },
       "open_door": { "name": "Open door" }
     },
+    "camera": {
+      "live": { "name": "Live video" }
+    },
     "sensor": {
       "reconnect_age": { "name": "MQTT reconnect age" },
       "mode": { "name": "Mode" },

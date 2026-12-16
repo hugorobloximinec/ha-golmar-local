@@ -97,6 +97,13 @@ DOOR_CHANNEL = int(opt("door_channel", 1) or 1)
 LOCK_NUMBER = int(opt("lock_number", 1) or 1)
 DOOR_PW_SHA256 = bool(opt("door_password_sha256", True))
 
+# Live video (local 34567 stream, clean-room reimplementation in qvvideo.py).
+# Needs a device password, ffmpeg and the cryptography module in the image; the
+# monitor IP is auto-detected like the door. Served on demand at /stream.ts.
+VIDEO_CHANNEL = int(opt("video_channel", 1) or 1)
+VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF)
+STREAM_PORT = int(opt("stream_port", 34567) or 34567)
+
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
 LOGDIR = DATA
@@ -1083,6 +1090,108 @@ def opendoor():
     return ok, f"error={err}"
 
 
+_stream_busy = threading.Lock()
+
+
+def handle_stream(c):
+    """Serve the monitor's live H.264 as MPEG-TS over HTTP, on demand.
+
+    Wakes the monitor, reads a fresh per-session stream key from it over the
+    local CGI, opens one LAN session with the clean-room client (qvvideo) and
+    muxes the H.264 into MPEG-TS with ffmpeg, streaming until the viewer leaves.
+    One viewer at a time: the monitor has a single media slot."""
+    global _wake_until
+    import subprocess
+    if not DEVICE_PASSWORD:
+        _http_reply(c, "503 Service Unavailable", b"device_password not set\n")
+        return
+    host = MONITOR_IP or _device_ip
+    if not host:
+        _http_reply(c, "503 Service Unavailable", b"monitor ip unknown\n")
+        return
+    if not _stream_busy.acquire(blocking=False):
+        _http_reply(c, "503 Service Unavailable", b"stream busy (one viewer at a time)\n")
+        return
+    ff = None
+    stop = {"v": False}
+    try:
+        try:
+            import qvvideo
+        except Exception as e:
+            _http_reply(c, "503 Service Unavailable",
+                        f"video unavailable ({e}); ffmpeg/cryptography missing\n".encode())
+            return
+        _wake_until = time.time() + WAKE_SECONDS
+        log("*** STREAM request: waking monitor ***")
+        if not _wait_tcp(host, STREAM_PORT, 20):
+            _http_reply(c, "504 Gateway Timeout", b"monitor asleep (no stream port)\n")
+            return
+        key = None
+        for _ in range(6):
+            try:
+                key = qvvideo.fetch_stream_key(host, DEVICE_PASSWORD)
+            except Exception:
+                key = None
+            if key:
+                break
+            time.sleep(1)
+        if not key:
+            _http_reply(c, "502 Bad Gateway", b"could not read stream key\n")
+            return
+        ff = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts",
+             "-f", "h264", "-framerate", "20", "-i", "pipe:0",
+             "-c", "copy", "-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "pipe:1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
+                  b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+
+        def feed():
+            def on_data(b):
+                if stop["v"]:
+                    raise OSError("stopped")
+                ff.stdin.write(b)
+            try:
+                reason = qvvideo.stream_h264(
+                    host, DEVICE_PASSWORD, key,
+                    channel=VIDEO_CHANNEL, stream=VIDEO_STREAM,
+                    on_data=on_data, should_stop=lambda: stop["v"])
+                log(f"*** STREAM session ended: {reason} ***")
+            except Exception as e:
+                vlog(f"stream feed stopped: {e!r}")
+            finally:
+                stop["v"] = True
+                try:
+                    ff.stdin.close()
+                except Exception:
+                    pass
+
+        threading.Thread(target=feed, daemon=True).start()
+        while not stop["v"]:
+            chunk = ff.stdout.read(4096)
+            if not chunk:
+                break
+            try:
+                c.sendall(chunk)
+            except Exception:
+                break
+    except Exception as e:
+        vlog(f"handle_stream error: {e!r}")
+    finally:
+        stop["v"] = True
+        try:
+            if ff:
+                ff.kill()
+        except Exception:
+            pass
+        try:
+            c.close()
+        except Exception:
+            pass
+        _stream_busy.release()
+        log("*** STREAM closed ***")
+
+
 def control_http(port=8099):
     global _wake_until
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1098,6 +1207,9 @@ def control_http(port=8099):
             except Exception:
                 req = b""
             first = req.split(b"\r\n", 1)[0].decode("latin1", "replace") if req else ""
+            if "/stream.ts" in first or "/stream.m2ts" in first:
+                threading.Thread(target=handle_stream, args=(c,), daemon=True).start()
+                continue  # the stream thread owns and closes this socket
             if "/ring" in first:
                 _http_reply(c, "200 OK", b"ON\n" if ring_active() else b"OFF\n")
             elif "/reconnect_age" in first:
@@ -1119,6 +1231,7 @@ def control_http(port=8099):
                       "have_discovery": bool(_disc_cache["body"]),
                       "server_ip": SERVER_IP,
                       "can_open": bool(DEVICE_PASSWORD),
+                      "can_stream": bool(DEVICE_PASSWORD),
                       "monitor_ip": MONITOR_IP or _device_ip}
                 _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
             elif "/open" in first:

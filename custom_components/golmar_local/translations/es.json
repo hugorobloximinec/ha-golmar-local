@@ -59,6 +59,9 @@
         "name": "Abrir puerta"
       }
     },
+    "camera": {
+      "live": { "name": "Vídeo en vivo" }
+    },
     "sensor": {
       "reconnect_age": {
         "name": "Edad de reconexión MQTT"

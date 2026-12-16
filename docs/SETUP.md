@@ -144,11 +144,13 @@ It adds, with no YAML:
 - a **button** to wake the monitor's video channel,
 - an **Open door** button — *only* when you've set a `device_password` (see
   "Opening the door" below),
+- a **camera** entity with the live video — *only* when you've set a
+  `device_password` (see "Live video" below),
 - diagnostic sensors (reconnect age, mode, device id).
 
-> **Door-opening** is built in (see "Opening the door" below). **Live video** is
-> not a camera entity yet — see "Live video (experimental)" for the clean RTSP
-> approach to try on your unit.
+> **Door-opening** and **live video** are both built in (see "Opening the door"
+> and "Live video" below): a local, clean-room reimplementation of the monitor's
+> own protocols — no cloud, no vendor code.
 
 ## 6. Opening the door (optional)
 
@@ -179,8 +181,11 @@ API:
 - `GET http://<HA-IP>:8099/wake` → ask the monitor to open its video channel.
 - `GET http://<HA-IP>:8099/open` → open the door (only if `device_password` is
   set); replies `OK …` / `FAIL …`.
+- `GET http://<HA-IP>:8099/stream.ts` → live video as MPEG-TS (only if
+  `device_password` is set); one viewer at a time. Usable directly as a
+  Generic Camera / go2rtc source if you prefer not to use the integration.
 - `GET http://<HA-IP>:8099/status` → JSON health (now also `can_open`,
-  `monitor_ip`).
+  `can_stream`, `monitor_ip`).
 
 A minimal manual setup: a `command_line` binary sensor polling `/ring`, and an
 automation that, on `ON`, fetches `/last.jpg` and sends a notification.
@@ -188,28 +193,29 @@ automation that, on `ON`, fetches `/last.jpg` and sends a notification.
 finishes, so wait ~2 s (and retry until the JPEG is non-empty) before reading
 `/last.jpg`.
 
-## 7. Live video (experimental, to confirm on your unit)
+## 7. Live video
 
-Not shipped as a camera yet, but here's the **clean, vendor-code-free** path to
-try. These monitors use the proprietary port **34567** (XMeye/DVRIP family) for
-their app, but many XMeye-based devices *also* expose a standard **RTSP** stream
-on port **554** — and the local interfaces only open while the monitor is awake.
+The add-on serves the door station's **live H.264** as MPEG-TS over HTTP, and the
+integration exposes it as a **camera** entity. This is a clean-room reimplementation
+of the monitor's own local video protocol (the proprietary port **34567**) — no
+cloud and no vendor code. The per-session stream key is read from the monitor
+itself over its local CGI, so the whole path stays offline.
 
-So, with the add-on running and a call active (or right after pressing **Wake
-video** / `GET /wake`), try a standard RTSP URL against the monitor's IP, e.g.:
+1. Set **`device_password`** in the add-on options (the same one used for the
+   door), then restart the add-on and **reload the integration** (or restart HA).
+   A **camera** entity appears (only while `can_stream` is true).
+2. Open the camera in Home Assistant. The add-on wakes the monitor, holds its
+   media slot while you watch, and streams; it stops when you close the view.
 
-```
-rtsp://<user>:<device_password>@<monitor_ip>:554/user=<user>_password=<device_password>_channel=1_stream=0.sdp
-```
+Notes:
 
-If a player (VLC/ffprobe/go2rtc) gets a picture, you have a fully local, standard
-feed: add it as a **Generic Camera** or via **go2rtc** (keep it woken with the
-Wake button/automation). If port 554 never opens — only 34567 — a clean feed
-needs the proprietary protocol, which is out of scope here; use a companion
-integration for video in that case.
-
-> Help wanted: if you confirm the exact RTSP URL for your model, please open an
-> issue so this can become a first-class camera entity.
+- **One viewer at a time** — the monitor has a single media slot, so a second
+  viewer gets a "busy" response until the first one stops.
+- It can take a few seconds to start, because the monitor has to wake first.
+- Defaults target the "low" substream (CIF, `video_channel: 1`,
+  `video_stream: 2`). If your unit differs, change those in the add-on options.
+- The live path needs `ffmpeg` and the `cryptography` module; both are bundled in
+  the add-on image (the rest of the add-on is standard-library only).
 
 ## Troubleshooting
 

@@ -8,13 +8,15 @@ owners and are used here only for identification and interoperability purposes
 
 ## What this project is
 
-An independent, clean-room re-implementation of the minimal network protocol a
-video door station you **own** uses to talk to its vendor cloud — and the local
-HTTPS command that releases its door latch — created so that the device you bought
-keeps working on your own local network. It contains no vendor code: the protocol
-is reimplemented independently from its observable behaviour. This is a lawful
-interoperability goal in many jurisdictions, but laws differ — it is your
-responsibility to ensure your use is legal where you are.
+An independent, clean-room re-implementation of the minimal network protocols a
+video door station you **own** uses — the traffic it exchanges with its vendor
+cloud, the local HTTPS command that releases its door latch, and the local video
+protocol it serves on your LAN — created so that the device you bought keeps
+working on your own local network. It contains no vendor code: each protocol is
+reimplemented independently from its observable behaviour, and the live-video
+stream key is read from your own device over its local interface at view time.
+This is a lawful interoperability goal in many jurisdictions, but laws differ — it
+is your responsibility to ensure your use is legal where you are.
 
 ## What this project does NOT contain or distribute
 
