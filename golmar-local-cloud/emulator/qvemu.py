@@ -1250,7 +1250,12 @@ def handle_stream(c):
                     "-c:a", "aac", "-b:a", "64k", "-ar", "8000", "-max_interleave_delta", "0"]
         else:
             cmd += ["-f", "h264", "-framerate", "20", "-i", "pipe:0", "-c", "copy"]
-        cmd += ["-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "pipe:1"]
+        # -mpegts_flags +resend_headers re-sends PAT/PMT with every keyframe, and
+        # -flush_packets 1 pushes each packet out immediately, so HA's stream
+        # worker locks onto the program and the first keyframe as soon as they
+        # arrive instead of buffering/probing first (shaves the HLS startup lag).
+        cmd += ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-flush_packets", "1",
+                "-muxdelay", "0", "-muxpreload", "0", "pipe:1"]
         ff = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, pass_fds=(aud_r,) if audio_on else ())
