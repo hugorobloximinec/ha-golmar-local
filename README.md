@@ -26,7 +26,7 @@ access in Home Assistant.
 ## How it works
 
 ```
- Street panel ──G2+ bus──> Monitor ───────────────┐  (monitor thinks it has cloud)
+ Street panel ──G2+ bus──> Monitor ────────────────┐  (monitor thinks it has cloud)
                                                    │
    DNS *.qvcloud.net ──rewrite──> Golmar Local Cloud add-on
                                    ├─ 443        TLS discovery (/mst/query)
