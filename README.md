@@ -11,17 +11,21 @@ caller's snapshot** in Home Assistant.
 > vendor binaries. See [docs/LEGAL.md](docs/LEGAL.md).
 
 > [!CAUTION]
-> **Anyone on your LAN can open your door.** The add-on's control API (port
-> `8099`) is **unauthenticated**: its `/open` route unlocks the door and
-> `/stream.ts` serves the live video, and the emulated cloud
-> (`443`/`1882`/`1884`) accepts any caller. **Your LAN is the only thing
-> protecting your door.** Before installing:
-> - Only run this on a network you fully trust.
-> - Keep the door station (and other IoT devices) on a **segmented / firewalled VLAN** where possible.
-> - **Never expose** ports `8099`, `443`, `1882`, `1884` or `53` to the internet — no port-forwarding.
-> - Keep your Home Assistant instance secured and updated, and keep the captured `/data` and your `device_password` private.
+> **Reaching the add-on is equivalent to holding a key to the door.** The control
+> API (port `8099`) has no login step — a call to `/open` releases the latch and
+> `/stream.ts` returns the live video — and the emulated cloud
+> (`443`/`1882`/`1884`) answers any client. The only access control is "is the
+> caller on the network". So, before you install:
+> - Run it only where you trust every device on the network.
+> - Put the monitor (and your IoT gear in general) behind a separate, firewalled
+>   VLAN whenever you can.
+> - Keep ports `8099`, `443`, `1882`, `1884` and `53` off the public internet —
+>   do not forward them on your router.
+> - Protect and update your Home Assistant install, and keep the captured `/data`
+>   folder and your `device_password` out of anyone else's reach.
 >
-> If that trade-off isn't acceptable for you, don't install this. Full details in
+> If handing that level of door access to everything on your LAN is a problem for
+> your situation, this project isn't the right fit. More detail in
 > [Security considerations](#security-considerations) and [SECURITY.md](SECURITY.md).
 
 ## Why
@@ -36,6 +40,44 @@ The physical doorbell (street panel → monitor over the G2+ bus) **always rings
 regardless of any of this — that path is independent of the cloud. What this
 project restores is the *digital* side: the call event, the snapshot and video
 access in Home Assistant.
+
+## How this compares
+
+Other good projects already bring **Golmar / Quvii** door stations into Home
+Assistant — e.g.
+[totoantibes/golmar-quvii-ha](https://github.com/totoantibes/golmar-quvii-ha) and
+[pablopr/homeassistant-golmar](https://github.com/pablopr/homeassistant-golmar).
+They focus on **opening the door**, and do it well. What this project adds on top:
+
+- **No vendor cloud or account — not even to set up.** The account-based
+  integrations sign in with your **Golmar / G2Call+ account** and must reach the
+  vendor cloud (at least at setup and for a periodic key refresh). This one
+  **emulates that cloud locally**: it touches the internet **once**, during
+  bootstrap, and after that needs **no account and no internet** — and it keeps
+  working even if the vendor later **shuts the cloud down or changes it**. Your
+  Golmar account password is never stored in Home Assistant.
+- **Doorbell call events + the caller's snapshot.** You get an `event` on every
+  call and the caller's photo as an `image`, captured locally — something the
+  others list as "not yet" or don't offer.
+- **Live video**, as a `camera` entity: a clean-room local stream, no cloud.
+- **Local door opening** as well, like the local-mode projects.
+
+In short: the existing integrations are a great fit if you only want a **local
+door button and still have the vendor cloud/account**. Pick this one if you want
+the **full doorbell experience** — call event + snapshot + live video + door —
+on a device that is **completely independent of the vendor cloud**.
+
+| Capability | This project | Account-based integrations\* |
+|---|---|---|
+| Open the door locally | ✅ | ✅ (local mode) |
+| Needs a Golmar / Quvii **account** | ❌ none | ✅ required |
+| Keeps working if the vendor **cloud disappears** | ✅ (after bootstrap) | ❌ breaks at setup/refresh |
+| Doorbell **call event** | ✅ | ❌ |
+| Caller **snapshot** | ✅ | ❌ |
+| **Live video** | ✅ | ❌ |
+
+\* As described by those projects' own READMEs at the time of writing — they're
+active, so check them too; features may change.
 
 ## How it works
 

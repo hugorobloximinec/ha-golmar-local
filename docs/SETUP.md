@@ -269,12 +269,12 @@ adding the integration: **reload the integration** (Settings → Devices & servi
 ## Security considerations
 
 > [!CAUTION]
-> **Anyone who can reach the add-on can open your door.** The control API on port
-> `8099` has **no authentication** — its `/open` route physically unlocks the
-> door, and `/stream.ts` / `/last.jpg` expose the live video and the last
-> snapshot. The emulated discovery (`443`), MQTT (`1882`/`1884`) and the snapshot
-> upload also accept any caller by design. **Your LAN is the only thing
-> protecting your door.**
+> **Reaching the add-on is equivalent to holding a key to the door.** The control
+> API on port `8099` has no login step — `/open` releases the latch, and
+> `/stream.ts` / `/last.jpg` hand out the live video and the latest snapshot. The
+> emulated discovery (`443`), MQTT (`1882`/`1884`) and the snapshot upload answer
+> any client too. The only access control is whether the caller is on the
+> network.
 
 This setup **trusts your LAN**, the same assumption Home Assistant makes. Keep in
 mind:
