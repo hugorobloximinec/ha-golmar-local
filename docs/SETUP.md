@@ -74,18 +74,28 @@ IoT shadow by proxying to the real cloud once.
 From now on the add-on never contacts the internet. The captured discovery +
 shadow live only in `/data` (git-ignored). Keep a backup of that folder.
 
-## 5. Home Assistant entities
+## 5. Home Assistant entities (the `golmar_local` integration)
 
-**Phase 2 (in progress):** the `golmar_local` HACS integration will add, with no
-YAML:
+Install the integration via **HACS** (Custom repositories → add this repo as an
+*Integration* → install → restart), then **Settings → Devices & services → Add
+integration → Golmar Local** and enter the add-on host (usually your Home
+Assistant host) and port `8099`. It adds, with no YAML:
 
-- an **event** entity for the doorbell (fires on a call),
-- an **image** entity with the caller snapshot,
-- a **camera** for live video,
-- a **button** to open the door,
-- a **binary_sensor** for the call state.
+- an **event** entity for the doorbell (fires on a call) — pair it with HA's
+  native doorbell notifications,
+- an **image** entity with the caller snapshot (it waits for the upload and
+  retries, so it is never empty),
+- a **binary_sensor** for the call state,
+- a **button** to wake the monitor's video channel,
+- diagnostic sensors (reconnect age, mode, device id).
 
-Until it lands, you can wire it by hand against the add-on's control API:
+> Live video and door-opening are LAN-direct to the monitor and handled by a
+> companion integration, not by this one.
+
+### Manual alternative (advanced)
+
+If you prefer not to use the integration, wire it by hand against the control
+API:
 
 - `GET http://<HA-IP>:8099/ring` → `ON`/`OFF` (call in progress).
 - `GET http://<HA-IP>:8099/last.jpg` → last caller snapshot (JPEG).

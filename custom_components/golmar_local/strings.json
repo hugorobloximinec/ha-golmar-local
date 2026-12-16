@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Golmar Local",
+        "description": "Connect to the Golmar Local Cloud add-on's control API.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "Host where the add-on listens (usually your Home Assistant host).",
+          "port": "Control API port (default 8099)."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the add-on API. Check the host/port and that the add-on is running."
+    },
+    "abort": {
+      "already_configured": "This device is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Polling interval (seconds)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "call": { "name": "Call" }
+    },
+    "event": {
+      "doorbell": { "name": "Doorbell" }
+    },
+    "image": {
+      "snapshot": { "name": "Snapshot" }
+    },
+    "button": {
+      "wake": { "name": "Wake video" }
+    },
+    "sensor": {
+      "reconnect_age": { "name": "MQTT reconnect age" },
+      "mode": { "name": "Mode" },
+      "devid": { "name": "Device ID" }
+    }
+  }
+}

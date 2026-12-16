@@ -1,0 +1,12 @@
+{
+  "domain": "golmar_local",
+  "name": "Golmar Local",
+  "version": "0.1.0",
+  "config_flow": true,
+  "documentation": "https://github.com/USER/ha-golmar-local",
+  "issue_tracker": "https://github.com/USER/ha-golmar-local/issues",
+  "codeowners": [],
+  "iot_class": "local_polling",
+  "integration_type": "hub",
+  "requirements": []
+}

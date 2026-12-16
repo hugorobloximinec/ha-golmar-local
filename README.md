@@ -35,7 +35,7 @@ access in Home Assistant.
                                    └─ 8099       HTTP control API
                                                    │
    Home Assistant ── golmar_local integration ─────┘
-       event (doorbell) · image (snapshot) · camera · button (open) · binary_sensor
+       event (doorbell) · image (snapshot) · binary_sensor (call) · button (wake) · diagnostics
 ```
 
 Two pieces, in this one repo:
@@ -43,8 +43,15 @@ Two pieces, in this one repo:
 - **`golmar-local-cloud/`** — a Home Assistant **add-on** (Docker) that runs the
   local-cloud emulator. It needs privileged ports (notably **443**) and its own
   networking, which is why it is an add-on and not part of the integration.
-- **`custom_components/golmar_local/`** — a **HACS integration** that exposes the
-  Home Assistant entities and talks to the add-on. *(In progress — phase 2.)*
+- **`custom_components/golmar_local/`** — a **HACS integration** that talks to the
+  add-on's control API and exposes native entities with no YAML: an `event`
+  (doorbell), an `image` (caller snapshot), a `binary_sensor` (call in progress),
+  a `button` (wake the video channel) and diagnostic sensors.
+
+> **Live video and door-opening** are LAN-direct to the monitor and are out of
+> scope here — a companion integration (e.g. a `golmar-quvii` fork) handles the
+> camera stream and the open-door button on your local network. This project is
+> the *local-cloud* side: the doorbell event and the snapshot.
 
 ### The key technical points
 
@@ -66,7 +73,8 @@ Two pieces, in this one repo:
    [docs/SETUP.md](docs/SETUP.md).
 3. Run the add-on in **`bootstrap`** mode once, make a test call to capture the
    snapshot/alarm path, then switch it to **`offline`**.
-4. *(Phase 2)* Add the **Golmar Local** integration and enjoy the entities.
+4. Add the **Golmar Local** integration (HACS → custom repository → this repo →
+   install → add the integration, pointing it at the add-on host and port 8099).
 
 Full, step-by-step instructions: **[docs/SETUP.md](docs/SETUP.md)**.
 
