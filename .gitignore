@@ -19,11 +19,12 @@ uploads/
 *.jpg
 *.jpeg
 *.png
-!**/brands/**/*.png
 !docs/img/*.png
 # Iconos propios del add-on (no son capturas del dispositivo)
 !golmar-local-cloud/icon.png
 !golmar-local-cloud/logo.png
+# Icono de marca de la integración (servido por HA 2026.3+)
+!custom_components/golmar_local/brand/*.png
 # Opciones de ejecución del add-on (pueden llevar rutas/red locales)
 options.json
 /data/
