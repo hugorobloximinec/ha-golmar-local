@@ -85,6 +85,8 @@ OEM = opt("oem", "") or ""                            # optional, only used for 
 SERVER_IP_FORCED = opt("server_ip", "") or ""
 FORCE_QUERY_DELAY_MS = int(opt("force_query_delay_ms", 15000) or 15000)
 RING_SECONDS = int(opt("ring_seconds", 30) or 30)
+# URL del webhook de HA para avisar del timbre al instante (push, no polling).
+HA_RING_WEBHOOK = opt("ha_ring_webhook", "http://192.168.2.156:8123/api/webhook/golmar_portal_ring")
 WAKE_SECONDS = int(opt("wake_seconds", 90) or 90)
 PUBACK = bool(opt("puback", True))
 VERBOSE = bool(opt("verbose", False))
@@ -203,10 +205,26 @@ def wake_active():
     return time.time() < _wake_until
 
 
+def _notify_ha_ring():
+    """POST a fuego-y-olvido al webhook de HA para que reaccione al timbre al
+    instante (push) en vez de sondear /status. Nunca bloquea al llamante."""
+    def _do():
+        try:
+            import urllib.request
+            req = urllib.request.Request(HA_RING_WEBHOOK, data=b"{}",
+                headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=3).read()
+        except Exception as e:
+            log(f"HA ring webhook failed: {e!r}")
+    threading.Thread(target=_do, daemon=True).start()
+
 def flag_ring(source, detail=""):
     global _ring_until
+    was_active = time.time() < _ring_until
     _ring_until = time.time() + RING_SECONDS
     log(f"*** DOORBELL CALL detected ({source}): window {RING_SECONDS}s *** {detail}")
+    if not was_active:
+        _notify_ha_ring()
 
 
 def mark_reconnect():
