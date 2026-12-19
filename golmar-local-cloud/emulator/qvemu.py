@@ -51,6 +51,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 
 
 from golmar_config import load_options, option
+from mpegts_video import H264TsMuxer
 from stream_hub import HubSink, StreamHub
 
 _OPTS = load_options()
@@ -1341,6 +1342,26 @@ def handle_stream(c):
         if not key:
             log(f"stream: could not read stream key (reason={key_error})")
             return
+        if not VIDEO_AUDIO:
+            # Video-only streams can be packetized immediately. Avoid waiting
+            # for FFmpeg's input probing on a live pipe.
+            muxer = H264TsMuxer(fps=20)
+            if isinstance(c, socket.socket):
+                c.settimeout(15)
+
+            def send_video(frame):
+                _video_flowing.set()
+                packets = muxer.push(frame)
+                if packets:
+                    c.sendall(packets)
+                    diagnostics["output_bytes"] += len(packets)
+
+            reason = qvvideo.stream_media(
+                host, VIDEO_CREDENTIAL, key, channel=VIDEO_CHANNEL,
+                stream=VIDEO_STREAM, port=STREAM_PORT, on_video=send_video,
+                should_stop=lambda: stop["v"], diagnostics=diagnostics)
+            log(f"*** STREAM session ended: {reason} ***")
+            return
         audio_on = VIDEO_AUDIO
         aud_w = None
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts"]
@@ -1614,6 +1635,7 @@ def control_http(port=8099):
                       "can_open": bool(DEVICE_PASSWORD),
                       "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID and VIDEO_STREAM_KEY_VALID,
                       "video_always_on": VIDEO_ALWAYS_ON,
+                      "video_audio": VIDEO_AUDIO,
                       "video_flowing": _video_flowing.is_set(),
                       "video_hub": _stream_hub.status() if VIDEO_ALWAYS_ON else None,
                       "monitor_ip": MONITOR_IP or _device_ip}

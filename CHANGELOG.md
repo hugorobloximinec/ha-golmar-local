@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.21
+
+- Corrige el arranque del vídeo sin audio mediante empaquetado MPEG-TS directo.
+
 ## 0.4.20
 
 - Añade vídeo continuo opcional, con reconexión automática y varios espectadores.

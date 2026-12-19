@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.21
+
+- Genera el flujo MPEG-TS de vídeo directamente al recibir un fotograma clave, evitando bloqueos de FFmpeg al arrancar.
+- Muestra el estado de audio en `/status`.
+
 ## 0.4.20
 
 - Añade `video_always_on` para mantener una sesión de vídeo activa sin espectadores y reconectarla si se corta.

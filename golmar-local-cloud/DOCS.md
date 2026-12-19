@@ -67,7 +67,8 @@ The add-on uses host networking and must be able to bind **port 443**.
 > **camera**. Set `video_always_on: true` to keep the stream active without a
 > viewer and share it across viewers. The monitor has a single media slot, which
 > remains occupied while streaming. `video_audio: true` optionally transcodes
-> G.711 A-law to AAC. Needs `ffmpeg` and `cryptography`, bundled in the image.
+> G.711 A-law to AAC. Video-only MPEG-TS is packaged directly. The image
+> includes `ffmpeg` for audio and `cryptography` for the monitor protocol.
 > `/status` reports `video_flowing` and `video_hub.output_age_seconds` in continuous
 > mode. A null output age means no MPEG-TS has been produced for the current session.
 
