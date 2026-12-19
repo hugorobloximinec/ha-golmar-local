@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.31
+
+- Corrige el estado MQTT online y la activación del vídeo local tras aceptar la conexión de Golmar.
+- Comprueba el estado conectado y desconectado en la prueba del proxy.
+
 ## 0.4.30
 
 - Añade diagnóstico de las fases TLS y MQTT en modo online sin registrar credenciales.

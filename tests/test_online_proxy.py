@@ -102,6 +102,8 @@ class OnlineTransportTests(unittest.TestCase):
                 self.assertEqual(qvemu._read_mqtt_packet(cloud), connect)
                 cloud.sendall(b"\x20\x02\x00\x00")
                 self.assertEqual(qvemu._read_mqtt_packet(device), b"\x20\x02\x00\x00")
+                self.assertTrue(qvemu._online_mqtt.is_set())
+                self.assertGreater(qvemu._last_reconnect, 0)
                 shadow = qvemu.mk_publish("tdk/iot/shadow/get/test", b'{"serverHost":"real"}')
                 cloud.sendall(shadow)
                 self.assertEqual(qvemu._read_mqtt_packet(device), shadow)
@@ -113,6 +115,7 @@ class OnlineTransportTests(unittest.TestCase):
                 proxy_device.close()
                 proxy_cloud.close()
             self.assertFalse(thread.is_alive())
+            self.assertFalse(qvemu._online_mqtt.is_set())
 
     def test_lan_filter_and_cloud_video_priority(self):
         self.assertTrue(transport.is_lan_client("192.168.1.40"))

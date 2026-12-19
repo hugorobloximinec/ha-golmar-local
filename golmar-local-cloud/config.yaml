@@ -1,6 +1,6 @@
 # Home Assistant add-on manifest
 name: Golmar Local Cloud (online)
-version: "0.4.30"
+version: "0.4.31"
 slug: golmar_local_cloud
 stage: experimental
 description: >-

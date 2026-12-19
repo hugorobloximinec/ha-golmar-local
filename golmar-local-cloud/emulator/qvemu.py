@@ -1232,6 +1232,7 @@ def handle_mqtt_proxy(raw, addr):
     accepted = threading.Event()
 
     def pump_down():
+        global _online_mqtt_count
         try:
             while not stop.is_set():
                 pkt = _read_mqtt_packet(real)
