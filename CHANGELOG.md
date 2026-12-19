@@ -2,6 +2,11 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.25
+
+- Corrige la autenticación de la apertura local cuando se usa un código de la nube ya codificado.
+- Añade una opción para una contraseña de apertura independiente.
+
 ## 0.4.24
 
 - Evita errores al solicitar la imagen de la cámara cuando todavía no hay una foto guardada.

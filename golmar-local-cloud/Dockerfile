@@ -8,6 +8,7 @@ RUN apk add --no-cache python3 openssl iproute2 dnsmasq ffmpeg py3-cryptography
 
 COPY emulator/qvemu.py /opt/qvemu.py
 COPY emulator/qvvideo.py /opt/qvvideo.py
+COPY emulator/qvdoor.py /opt/qvdoor.py
 COPY emulator/stream_hub.py /opt/stream_hub.py
 COPY emulator/mpegts_video.py /opt/mpegts_video.py
 COPY golmar_config.py /opt/golmar_config.py

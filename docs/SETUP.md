@@ -199,11 +199,14 @@ request to its `/tdkcgi` endpoint on your LAN, with no cloud and no vendor code.
 > **Where to find `device_password`:** it's your monitor's **bind code** — the
 > short (~8-character) code on the device's **QR label** used to pair it in the
 > **Quvii / G2Call+** app (also shown in the app under the device's details). It
-> is *not* your Quvii/Golmar account password. The same value powers both the
-> door unlock and the live video below.
+> is *not* your Quvii/Golmar account password. If `video_auth_code` is set, its
+> cloud-issued device code is used for device authentication for both features.
+> An independently configured unlock password can be set with
+> `door_unlock_password`.
 
-> The monitor's password is hashed (SHA-256) before it's sent, matching the
-> device's CGI. If your unit rejects it, try `door_password_sha256: false`.
+> The header uses SHA-256 device authentication. `door_password_sha256` controls
+> encoding of the unlock password in the request body. Already encoded codes
+> are preserved. If your unit requires a plain unlock password, set it to `false`.
 > Security: anyone who can reach the add-on's port 8099 can trigger `/open`, so
 > keep the control API on a trusted LAN.
 
@@ -243,7 +246,7 @@ itself over its local CGI, so the whole path stays offline.
    A **camera** entity appears (only while `can_stream` is true).
    If the CGI returns `401` with the label code, some firmware requires the
    device's cloud-issued `out-auth-code` instead. Set that 64-character hex
-   value in the optional **`video_auth_code`** field for video only. The label
+   value in the optional **`video_auth_code`** field for video and door authentication. The label
    code remains in `device_password`. The add-on does not obtain the cloud
    code automatically. Treat both values as secrets.
 

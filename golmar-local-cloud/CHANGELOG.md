@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.25
+
+- Usa el código de autenticación del dispositivo para abrir la puerta cuando está configurado.
+- Evita aplicar SHA-256 dos veces a códigos ya codificados y admite una contraseña de apertura independiente.
+- Conecta directamente con el CGI local y añade pruebas de construcción de la solicitud.
+
 ## 0.4.23
 
 - Inicia el directo al abrir la cámara y lo detiene cuando ya no hay espectadores.

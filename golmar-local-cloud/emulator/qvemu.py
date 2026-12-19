@@ -52,6 +52,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 
 from golmar_config import load_options, option
 from mpegts_video import H264TsMuxer
+from qvdoor import unlock_envelope
 from stream_hub import HubSink, StreamHub, VideoDemand
 
 _OPTS = load_options()
@@ -86,13 +87,14 @@ VERBOSE = bool(opt("verbose", False))
 # Door open (local /tdkcgi unlock, sent straight to the monitor; disabled unless a
 # device password is set). monitor_ip is auto-detected from the device if left empty.
 DEVICE_PASSWORD = opt("device_password", "") or ""
+DOOR_UNLOCK_PASSWORD = opt("door_unlock_password", "") or ""
 MONITOR_IP = opt("monitor_ip", "") or ""
 DOOR_CHANNEL = int(opt("door_channel", 1) or 1)
 LOCK_NUMBER = int(opt("lock_number", 1) or 1)
 DOOR_PW_SHA256 = bool(opt("door_password_sha256", True))
 
 # Live video (local 34567 stream, clean-room reimplementation in qvvideo.py).
-# A cloud-issued auth code can override the label code for video only. The
+# A cloud-issued auth code can override the label code for device authentication. The
 # monitor IP is auto-detected like the door. Served on demand at /stream.ts.
 VIDEO_AUTH_CODE = (opt("video_auth_code", "") or "").strip()
 VIDEO_AUTH_VALID = not VIDEO_AUTH_CODE or bool(re.fullmatch(r"[0-9a-fA-F]{64}", VIDEO_AUTH_CODE))
@@ -1213,42 +1215,37 @@ def opendoor():
     (MONITOR_IP, else the IP the device last connected from). The monitor only
     answers its CGI while awake, so we wake it and wait for the port first.
     Returns (ok, detail)."""
-    import hashlib
     import ssl as _ssl
     import urllib.request
     global _wake_until
     pw = DEVICE_PASSWORD
     if not pw:
         return False, "device_password not set"
+    if not VIDEO_AUTH_VALID:
+        return False, "video_auth_code is invalid"
     host = MONITOR_IP or _device_ip
     if not host:
         return False, "monitor ip unknown (set monitor_ip or wait for the device)"
 
-    def sha(v):
-        return hashlib.sha256(v.encode("utf-8")).hexdigest()
-
-    header_pw = sha(pw)                                   # CGI header auth is always hashed
-    content_pw = sha(pw) if DOOR_PW_SHA256 else pw        # body password per device capability
+    # The app uses the device auth code in the header and as the default
+    # unlock password. A cloud-issued code is already encoded.
+    auth_code = VIDEO_AUTH_CODE or pw
+    unlock_password = DOOR_UNLOCK_PASSWORD or auth_code
 
     # wake the monitor (its CGI port opens on wake / during a call) and wait for it
     _wake_until = time.time() + WAKE_SECONDS
     if not _wait_tcp(host, 443, 12):
         return False, f"monitor {host}:443 not reachable (still asleep?)"
 
-    body = (
-        '<?xml version="1.0" encoding="utf-8"?>'
-        '<envelope><body><command>set.device.opendoor</command>'
-        '<content class="com.quvii.qvweb.device.bean.requset.DeviceUnlockContent">'
-        f"<door>{DOOR_CHANNEL}</door><locknumber>{LOCK_NUMBER}</locknumber>"
-        f"<password>{content_pw}</password></content></body>"
-        f"<header><password>{header_pw}</password><passwordencode>1</passwordencode>"
-        "<security>username</security><username>adminapp2</username></header></envelope>"
-    ).encode("utf-8")
+    body = unlock_envelope(auth_code, unlock_password, DOOR_CHANNEL, LOCK_NUMBER,
+                           DOOR_PW_SHA256)
     req = urllib.request.Request(f"https://{host}:443/tdkcgi", data=body,
                                  headers={"Content-Type": "application/xml"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=10,
-                                    context=_ssl._create_unverified_context()) as r:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=_ssl._create_unverified_context()))
+        with opener.open(req, timeout=10) as r:
             resp = r.read().decode("utf-8", "replace")
     except Exception as e:
         log(f"*** OPEN DOOR {host} request failed: {e!r} ***")

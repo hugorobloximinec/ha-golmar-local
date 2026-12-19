@@ -10,6 +10,9 @@ RUN apk add --no-cache openssl dnsmasq iproute2 ffmpeg \
 
 COPY golmar-local-cloud/emulator/qvemu.py /opt/qvemu.py
 COPY golmar-local-cloud/emulator/qvvideo.py /opt/qvvideo.py
+COPY golmar-local-cloud/emulator/qvdoor.py /opt/qvdoor.py
+COPY golmar-local-cloud/emulator/stream_hub.py /opt/stream_hub.py
+COPY golmar-local-cloud/emulator/mpegts_video.py /opt/mpegts_video.py
 COPY golmar-local-cloud/golmar_config.py /opt/golmar_config.py
 COPY standalone/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
