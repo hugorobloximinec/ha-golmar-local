@@ -136,3 +136,6 @@ A self-signed certificate can still be rejected by a monitor that requires the
 vendor's certificate chain. The vendor's public certificate alone cannot be
 used to serve TLS without its matching private key. The add-on logs the peer
 and requested hostname on handshake failures to help diagnose remaining errors.
+Connections closed before a TLS ClientHello are logged separately. Video key
+failures report the HTTP status or error type without logging credentials.
+MQTT debug logs show payload lengths to avoid exposing credentials and keys.

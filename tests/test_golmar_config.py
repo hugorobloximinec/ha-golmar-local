@@ -232,6 +232,13 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [])
         self.assertEqual(names, ["golmar.qvcloud.net"])
+        probe_server, probe_client = socket.socketpair()
+        probe_client.close()
+        with patch.object(emulator, "server_ctx") as context:
+            emulator.handle_https(probe_server, ("127.0.0.1", 12345))
+        context.assert_not_called()
+        self.assertEqual(probe_server.fileno(), -1)
+        self.assertEqual(emulator.dump(b"private credential"), "[18B]")
 
 
 if __name__ == "__main__":

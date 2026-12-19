@@ -27,7 +27,6 @@ Modes (option `mode`):
               discovery from cache and emulates the MQTT/IoT provisioning so the
               monitor reports doorbell calls and uploads the snapshot locally.
 """
-import binascii
 import copy
 import datetime
 import ipaddress
@@ -179,11 +178,8 @@ def vlog(*a):
 
 
 def dump(b, n=512):
-    b = b[:4096]
-    asc = "".join(chr(c) if 32 <= c < 127 else "." for c in b)
-    if VERBOSE:
-        return f"[{len(b)}B] ascii={asc!r} hex={binascii.hexlify(b).decode()}"
-    return f"[{len(b)}B] ascii={asc!r}"
+    # MQTT payloads can contain device credentials and cloud access keys.
+    return f"[{len(b)}B]"
 
 
 def ring_active():
@@ -807,11 +803,25 @@ def handle_https(raw, addr):
         if name:
             peer_name = name if re.fullmatch(r"[A-Za-z0-9._-]{1,253}", name) else "(invalid)"
 
+    # A TCP reachability probe can close without sending a TLS ClientHello.
+    # Do not report that as a certificate rejection.
+    try:
+        raw.settimeout(8)
+        first = raw.recv(1, socket.MSG_PEEK)
+        if not first:
+            vlog(f"443 TCP connection closed before TLS peer={addr[0]}")
+            raw.close()
+            return
+    except OSError as e:
+        vlog(f"443 connection closed before TLS peer={addr[0]} error={type(e).__name__}")
+        raw.close()
+        return
     try:
         conn = server_ctx(tls12_only=True, on_sni=remember_sni).wrap_socket(
             raw, server_side=True)
     except Exception as e:
         log(f"443 TLS handshake failed peer={addr[0]} sni={peer_name} "
+            f"tls_record={first[0] == 0x16} "
             f"error={type(e).__name__}: {e}")
         raw.close()
         return
@@ -995,10 +1005,10 @@ def handle_mqtt_fake(raw, addr):
             # one p2pconnect push per connection while a wake window is active (video)
             if wake_active() and devid() and time.time() - last_p2p > 55:
                 try:
-                    flag, p2p = build_p2pconnect()
+                    _, p2p = build_p2pconnect()
                     conn.sendall(mk_publish(f"{devid()}/ust/json", p2p))
                     last_p2p = time.time()
-                    log(f"mqtt -> p2pconnect injected flag={flag}")
+                    log("mqtt -> p2pconnect injected")
                 except Exception as e:
                     log(f"mqtt p2pconnect inject failed: {e!r}")
                     break
@@ -1246,16 +1256,20 @@ def handle_stream(c):
             vlog("stream: monitor asleep (no stream port)")
             return
         key = None
+        key_error = "no response"
         for _ in range(6):
             try:
                 key = qvvideo.fetch_stream_key(host, DEVICE_PASSWORD)
-            except Exception:
+                key_error = "response without key"
+            except Exception as exc:
                 key = None
+                code = getattr(exc, "code", None)
+                key_error = f"HTTP {code}" if isinstance(code, int) else type(exc).__name__
             if key:
                 break
             time.sleep(1)
         if not key:
-            vlog("stream: could not read stream key")
+            log(f"stream: could not read stream key (reason={key_error})")
             return
         audio_on = VIDEO_AUDIO
         aud_w = None
