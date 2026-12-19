@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.23
+
+- Inicia el directo al abrir la cámara y lo detiene cuando ya no hay espectadores.
+- El botón de despertar prepara una sesión temporal durante `wake_seconds`.
+- Comparte esa sesión con la cámara y muestra la antigüedad del último audio recibido en `/status`.
+
 ## 0.4.22
 
 - Mantiene la entrada de audio de FFmpeg activa con silencio cuando el monitor no envía audio.

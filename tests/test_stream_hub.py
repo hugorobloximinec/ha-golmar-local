@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]
                        / "golmar-local-cloud" / "emulator"))
-from stream_hub import HubSink, StreamHub, TS_PACKET
+from stream_hub import HubSink, StreamHub, TS_PACKET, VideoDemand
 
 
 def packet(pid, start=False, random_access=False):
@@ -18,6 +18,32 @@ def packet(pid, start=False, random_access=False):
 
 
 class StreamHubTests(unittest.TestCase):
+    def test_video_demand_expires_without_viewers(self):
+        now = [100.0]
+        hub = StreamHub()
+        demand = VideoDemand(hub, clock=lambda: now[0])
+        self.assertFalse(demand.wanted())
+        demand.request_preview(90)
+        self.assertTrue(demand.wanted())
+        now[0] += 91
+        self.assertFalse(demand.wanted())
+        viewer = hub.subscribe()
+        self.assertTrue(demand.wanted())
+        hub.unsubscribe(viewer)
+        self.assertFalse(demand.wanted())
+
+    def test_viewer_keeps_video_after_preview_expires(self):
+        now = [100.0]
+        hub = StreamHub()
+        demand = VideoDemand(hub, clock=lambda: now[0])
+        demand.request_preview(10)
+        viewer = hub.subscribe()
+        now[0] += 11
+        self.assertEqual(demand.preview_seconds_left(), 0)
+        self.assertTrue(demand.wanted())
+        hub.unsubscribe(viewer)
+        self.assertFalse(demand.wanted())
+
     def test_fragmented_packets_and_multiple_viewers(self):
         hub = StreamHub()
         first, second = hub.subscribe(), hub.subscribe()

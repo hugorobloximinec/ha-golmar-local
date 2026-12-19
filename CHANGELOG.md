@@ -2,6 +2,11 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.23
+
+- Vídeo bajo demanda desde la cámara, con preparación temporal desde el botón de despertar.
+- Diagnóstico de recepción de audio y espectadores en el estado del complemento.
+
 ## 0.4.22
 
 - Corrige el arranque de vídeo con audio activado cuando el monitor no envía sonido.

@@ -8,6 +8,28 @@ import time
 TS_PACKET = 188
 
 
+class VideoDemand:
+    """Keep a preview alive while viewed or during a bounded wake request."""
+
+    def __init__(self, hub, clock=time.monotonic):
+        self._hub = hub
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._preview_until = 0.0
+
+    def request_preview(self, seconds):
+        with self._lock:
+            self._preview_until = self._clock() + seconds
+
+    def preview_seconds_left(self):
+        with self._lock:
+            return max(0, self._preview_until - self._clock())
+
+    def wanted(self):
+        return (self.preview_seconds_left() > 0 or
+                self._hub.status()["viewers"] > 0)
+
+
 class StreamHub:
     """Share a live stream without tying the upstream lifetime to a viewer."""
 

@@ -38,7 +38,7 @@ The add-on uses host networking and must be able to bind **port 443**.
 | `server_ip` | (auto) | Force the local IP advertised in the P2P wake. Auto-detected if empty. |
 | `force_query_delay_ms` | `15000` | Makes the monitor re-link quickly (needed for on-demand video). |
 | `ring_seconds` | `30` | How long the call state stays `ON` after detection. |
-| `wake_seconds` | `90` | Duration of a video "wake" window. |
+| `wake_seconds` | `90` | Seconds to keep the video ready after pressing the wake button. |
 | `puback` | `true` | Acknowledge the monitor's QoS1 publishes. |
 | `verbose` | `false` | Log full MQTT/HTTP traffic (for debugging). |
 | `device_password` | (empty) | **Door open + live video.** Your monitor's **bind code** — the ~8-char code on the device's QR label / shown in the Quvii/G2Call+ app under the device details (not your account password). Leave empty to disable both features. When set, the add-on exposes `/open` and `/stream.ts` and the integration adds an **Open door** button and a **camera**. |
@@ -64,13 +64,17 @@ The add-on uses host networking and must be able to bind **port 443**.
 > **Live video** uses the same `device_password`. The add-on reads a per-session
 > key from the monitor over its local CGI, opens the monitor's video protocol
 > on port `34567` and serves MPEG-TS at `/stream.ts`. The integration exposes a
-> **camera**. Set `video_always_on: true` to keep the stream active without a
-> viewer and share it across viewers. The monitor has a single media slot, which
-> remains occupied while streaming. `video_audio: true` optionally transcodes
-> G.711 A-law to AAC. Video-only MPEG-TS is packaged directly. The image
+> **camera**. By default, viewing the camera starts a shared stream, and the
+> stream stops once all viewers disconnect. The wake button also prepares the
+> stream for `wake_seconds`, after which it stops unless a viewer is connected.
+> Set `video_always_on: true` only if you want to keep the monitor's media slot
+> occupied continuously. `video_audio: true` transcodes received G.711 A-law
+> to AAC for listening. The camera must actually send audio for sound to be
+> audible. Video-only MPEG-TS is packaged directly. The image
 > includes `ffmpeg` for audio and `cryptography` for the monitor protocol.
-> `/status` reports `video_flowing` and `video_hub.output_age_seconds` in continuous
-> mode. A null output age means no MPEG-TS has been produced for the current session.
+> `/status` reports `video_flowing`, `video_hub`, `preview_seconds_left` and
+> `audio_age_seconds`. A null audio age means no audio has been received since
+> the add-on started. Unmute the player in Home Assistant to listen.
 
 ## Typical flow
 

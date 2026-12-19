@@ -52,7 +52,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 
 from golmar_config import load_options, option
 from mpegts_video import H264TsMuxer
-from stream_hub import HubSink, StreamHub
+from stream_hub import HubSink, StreamHub, VideoDemand
 
 _OPTS = load_options()
 
@@ -141,7 +141,10 @@ _lock = threading.Lock()
 _ring_until = 0.0
 _wake_until = 0.0
 _video_flowing = threading.Event()
+_last_audio_at = 0.0
 _stream_hub = StreamHub()
+_video_demand = VideoDemand(_stream_hub)
+_video_requested = threading.Event()
 _last_reconnect = 0.0
 _device_ip = ""            # last IP the monitor connected from (for local door open)
 _disc_lock = threading.Lock()
@@ -155,9 +158,9 @@ def _note_device_ip(ip):
         _device_ip = ip
 
 
-def _wait_tcp(host, port, timeout):
+def _wait_tcp(host, port, timeout, should_stop=lambda: False):
     end = time.time() + timeout
-    while time.time() < end:
+    while time.time() < end and not should_stop():
         try:
             with socket.create_connection((host, int(port)), timeout=1.5):
                 return True
@@ -201,7 +204,17 @@ def ring_active():
 
 
 def wake_active():
-    return time.time() < _wake_until
+    return time.time() < _wake_until or VIDEO_ALWAYS_ON or _video_demand.wanted()
+
+
+def video_wanted():
+    return VIDEO_ALWAYS_ON or _video_demand.wanted()
+
+
+def request_video_preview():
+    """Wake the monitor and keep a preview ready for a bounded period."""
+    _video_demand.request_preview(WAKE_SECONDS)
+    _video_requested.set()
 
 
 def should_inject_p2p(last_p2p):
@@ -1250,7 +1263,7 @@ def opendoor():
 _stream_busy = threading.Lock()
 
 
-def handle_stream(c):
+def handle_stream(c, should_stop=lambda: False):
     """Read one monitor session and mux its live H.264 as MPEG-TS.
 
     Wakes the monitor, reads a fresh per-session stream key from it over the
@@ -1258,7 +1271,6 @@ def handle_stream(c):
     muxes the H.264 (plus the monitor's G.711 A-law audio, transcoded to AAC
     when video_audio is on) into MPEG-TS with ffmpeg. The destination is either
     an HTTP viewer or the shared background stream hub."""
-    global _wake_until
     import subprocess
     import os
     import queue
@@ -1300,17 +1312,18 @@ def handle_stream(c):
         # send an HTTP error code: on failure we just close (client sees EOF).
         c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
                   b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
-        _wake_until = time.time() + WAKE_SECONDS
         log("*** STREAM request: waking monitor ***")
-        if not _wait_tcp(host, STREAM_PORT, 20):
+        if not _wait_tcp(host, STREAM_PORT, 20, should_stop):
             vlog("stream: monitor asleep (no stream port)")
             return
-        if not VIDEO_STREAM_KEY and not _wait_tcp(host, 443, 12):
+        if not VIDEO_STREAM_KEY and not _wait_tcp(host, 443, 12, should_stop):
             log("stream: monitor CGI port 443 not reachable")
             return
         key = VIDEO_STREAM_KEY or None
         key_error = "no response"
         for _ in range(6):
+            if should_stop():
+                return
             if key:
                 break
             try:
@@ -1350,6 +1363,8 @@ def handle_stream(c):
                 c.settimeout(15)
 
             def send_video(frame):
+                if should_stop():
+                    raise OSError("stopped")
                 _video_flowing.set()
                 packets = muxer.push(frame)
                 if packets:
@@ -1359,7 +1374,7 @@ def handle_stream(c):
             reason = qvvideo.stream_media(
                 host, VIDEO_CREDENTIAL, key, channel=VIDEO_CHANNEL,
                 stream=VIDEO_STREAM, port=STREAM_PORT, on_video=send_video,
-                should_stop=lambda: stop["v"], diagnostics=diagnostics)
+                should_stop=lambda: stop["v"] or should_stop(), diagnostics=diagnostics)
             log(f"*** STREAM session ended: {reason} ***")
             return
         audio_on = VIDEO_AUDIO
@@ -1497,21 +1512,23 @@ def handle_stream(c):
 
         def feed():
             def on_video(b):
-                if stop["v"]:
+                if stop["v"] or should_stop():
                     raise OSError("stopped")
                 _video_flowing.set()
                 _enqueue(vq, b)
 
             def on_audio(b):
+                global _last_audio_at
                 if stop["v"] or aq is None:
                     return
+                _last_audio_at = time.monotonic()
                 _enqueue(aq, b)
             try:
                 reason = qvvideo.stream_media(
                     host, VIDEO_CREDENTIAL, key,
                     channel=VIDEO_CHANNEL, stream=VIDEO_STREAM, port=STREAM_PORT,
                     on_video=on_video, on_audio=on_audio if audio_on else None,
-                    should_stop=lambda: stop["v"], diagnostics=diagnostics)
+                    should_stop=lambda: stop["v"] or should_stop(), diagnostics=diagnostics)
                 log(f"*** STREAM session ended: {reason} ***")
             except Exception as e:
                 diagnostics["feed_error"] = type(e).__name__
@@ -1526,7 +1543,7 @@ def handle_stream(c):
         # blocks forever, and if ffmpeg produces nothing for a while the session
         # is wedged, so stop it and let the finally free the single-viewer lock.
         stall = 0.0
-        while not stop["v"]:
+        while not stop["v"] and not should_stop():
             r, _, _ = select.select([ff.stdout], [], [], 1.0)
             if not r:
                 stall += 1.0
@@ -1573,42 +1590,50 @@ def handle_stream(c):
         log("*** STREAM closed ***")
 
 
-def continuous_video():
-    """Own the single upstream session, reconnecting even with no viewers."""
+def manage_video():
+    """Own one shared session while a viewer or a bounded preview needs it."""
     if not VIDEO_CREDENTIAL or not VIDEO_AUTH_VALID or not VIDEO_STREAM_KEY_VALID:
-        log("continuous video: valid video credentials are required")
         return
-    log("continuous video enabled")
     while True:
-        if not (MONITOR_IP or _device_ip):
-            time.sleep(5)
+        if not video_wanted() or not (MONITOR_IP or _device_ip):
+            _video_requested.wait(0.5)
+            _video_requested.clear()
             continue
         sink = HubSink(_stream_hub)
         try:
-            handle_stream(sink)
+            handle_stream(sink, should_stop=lambda: not video_wanted())
         except Exception as exc:
-            log(f"continuous video error: {type(exc).__name__}")
+            log(f"video manager error: {type(exc).__name__}")
         finally:
-            _stream_hub.end()
-        # Back off when the monitor is unavailable or rejects playback.
-        time.sleep(3 if sink.sent_data else 8)
+            # Keep waiting viewers attached during wake failures. After a
+            # completed stream, reconnect them to the new TS generation.
+            if sink.sent_data:
+                _stream_hub.end()
+        if video_wanted():
+            _video_requested.wait(3 if sink.sent_data else 8)
+            _video_requested.clear()
 
 
 def handle_hub_stream(c):
-    """Serve a subscriber without opening or closing the monitor session."""
+    """Serve a subscriber to the shared, on-demand monitor session."""
     if not VIDEO_CREDENTIAL or not VIDEO_AUTH_VALID or not VIDEO_STREAM_KEY_VALID:
         _http_reply(c, "503 Service Unavailable", b"video credentials not configured\n")
         return
     client = _stream_hub.subscribe()
+    _video_requested.set()
     try:
         c.settimeout(15)
         c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
                   b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
         while True:
             try:
-                chunk = client.get(timeout=60)
+                chunk = client.get(timeout=1)
             except queue.Empty:
-                break
+                # Detect a viewer that closed before the first frame arrived.
+                readable, _, _ = select.select([c], [], [], 0)
+                if readable:
+                    break
+                continue
             if chunk is None:
                 break
             c.sendall(chunk)
@@ -1635,8 +1660,7 @@ def control_http(port=8099):
                 req = b""
             first = req.split(b"\r\n", 1)[0].decode("latin1", "replace") if req else ""
             if "/stream.ts" in first or "/stream.m2ts" in first:
-                handler = handle_hub_stream if VIDEO_ALWAYS_ON else handle_stream
-                threading.Thread(target=handler, args=(c,), daemon=True).start()
+                threading.Thread(target=handle_hub_stream, args=(c,), daemon=True).start()
                 continue  # the stream thread owns and closes this socket
             if "/ring" in first:
                 _http_reply(c, "200 OK", b"ON\n" if ring_active() else b"OFF\n")
@@ -1663,7 +1687,10 @@ def control_http(port=8099):
                       "video_always_on": VIDEO_ALWAYS_ON,
                       "video_audio": VIDEO_AUDIO,
                       "video_flowing": _video_flowing.is_set(),
-                      "video_hub": _stream_hub.status() if VIDEO_ALWAYS_ON else None,
+                      "video_hub": _stream_hub.status(),
+                      "preview_seconds_left": round(_video_demand.preview_seconds_left()),
+                      "audio_age_seconds": round(time.monotonic() - _last_audio_at, 1)
+                          if _last_audio_at else None,
                       "monitor_ip": MONITOR_IP or _device_ip}
                 _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
             elif "/open" in first:
@@ -1671,7 +1698,10 @@ def control_http(port=8099):
                 _http_reply(c, "200 OK" if ok else "503 Service Unavailable",
                             (("OK " if ok else "FAIL ") + detail + "\n").encode())
             elif "/wake" in first:
-                _wake_until = time.time() + WAKE_SECONDS
+                if not VIDEO_CREDENTIAL or not VIDEO_AUTH_VALID or not VIDEO_STREAM_KEY_VALID:
+                    _http_reply(c, "503 Service Unavailable", b"video credentials not configured\n")
+                    continue
+                request_video_preview()
                 log(f"*** WAKE (HTTP {a[0]}): window {WAKE_SECONDS}s ***")
                 _http_reply(c, "200 OK", b"OK\n")
             else:
@@ -1687,7 +1717,7 @@ def wake_watcher():
         try:
             if os.path.exists(WAKE_FILE):
                 os.remove(WAKE_FILE)
-                _wake_until = time.time() + WAKE_SECONDS
+                request_video_preview()
                 log(f"*** WAKE requested (file): window {WAKE_SECONDS}s ***")
         except Exception:
             pass
@@ -1753,8 +1783,7 @@ def main():
     _announce_discovery()
     threading.Thread(target=wake_watcher, daemon=True).start()
     threading.Thread(target=control_http, daemon=True).start()
-    if VIDEO_ALWAYS_ON:
-        threading.Thread(target=continuous_video, daemon=True).start()
+    threading.Thread(target=manage_video, daemon=True).start()
     threading.Thread(target=serve, args=(1884, handle_mqtt), daemon=True).start()
     threading.Thread(target=serve, args=(1882, handle_mqtt), daemon=True).start()
     serve(443, handle_https)
