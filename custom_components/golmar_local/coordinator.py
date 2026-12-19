@@ -95,7 +95,9 @@ class GolmarLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ) as resp:
                     if resp.status == 200:
                         data = await resp.read()
-                        if len(data) >= SNAPSHOT_MIN_BYTES and data[:2] == b"\xff\xd8":
+                        min_bytes = 512 if online else SNAPSHOT_MIN_BYTES
+                        if (len(data) >= min_bytes and data[:2] == b"\xff\xd8"
+                                and (not online or data.endswith(b"\xff\xd9"))):
                             self.snapshot = data
                             self.snapshot_ts = dt_util.utcnow()
                             self.async_update_listeners()
