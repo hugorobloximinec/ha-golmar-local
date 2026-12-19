@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.30
+
+- Añade diagnóstico de las fases TLS y MQTT en modo online sin registrar credenciales.
+- Limita la espera del saludo TLS del monitor.
+
 ## 0.4.29
 
 - Marca el complemento de la rama online como experimental en la tienda de Home Assistant.

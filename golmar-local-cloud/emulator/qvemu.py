@@ -1204,13 +1204,20 @@ def handle_mqtt_proxy(raw, addr):
     log(f"mqtt <- connection from {addr[0]}:{addr[1]} ({_runtime_mode} proxy)")
     _note_device_ip(addr[0])
     try:
+        if _runtime_mode == "online":
+            raw.settimeout(12)
         mon = server_ctx().wrap_socket(raw, server_side=True)
+        if _runtime_mode == "online":
+            mon.settimeout(15)
+            log(f"online: monitor TLS established on {port}")
     except Exception as e:
         log(f"mqtt TLS FAILED: {e!r}")
         raw.close()
         return
     try:
         real = _connect_real_broker(port)
+        if _runtime_mode == "online":
+            log(f"online: cloud TLS certificate verified on {port}")
     except Exception as e:
         log(f"no real broker ({e!r}); closing")
         try:
@@ -1232,6 +1239,7 @@ def handle_mqtt_proxy(raw, addr):
                     break
                 try:
                     if _runtime_mode == "online" and pkt[0] == 0x20:
+                        log(f"online: cloud CONNACK code={pkt[3] if len(pkt) >= 4 else 'invalid'}")
                         if len(pkt) >= 4 and pkt[3] == 0:
                             if not accepted.is_set():
                                 with _online_mqtt_lock:
@@ -1269,6 +1277,8 @@ def handle_mqtt_proxy(raw, addr):
                 if pkt is None:
                     break
                 t = pkt[0] >> 4
+                if _runtime_mode == "online" and t == 1:
+                    log("online: monitor MQTT CONNECT received")
                 if t == 8:
                     for tp in parse_subscribe_topics(pkt):
                         learn_devid(tp)
@@ -1300,6 +1310,8 @@ def handle_mqtt_proxy(raw, addr):
         vlog(f"proxy pump_up end: {e!r}")
     finally:
         stop.set()
+        if _runtime_mode == "online":
+            log(f"online: monitor MQTT connection ended on {port}")
         if accepted.is_set():
             with _online_mqtt_lock:
                 _online_mqtt_count -= 1
