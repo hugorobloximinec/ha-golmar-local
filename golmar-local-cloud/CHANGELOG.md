@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.26
+
+- Evita que la detección de la IP y los puertos interrumpa el arranque por SIGPIPE.
+
 ## 0.4.25
 
 - Usa el código de autenticación del dispositivo para abrir la puerta cuando está configurado.

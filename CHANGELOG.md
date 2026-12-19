@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.26
+
+- Corrige una posible interrupción del arranque al detectar la IP o los puertos.
+
 ## 0.4.25
 
 - Corrige la autenticación de la apertura local cuando se usa un código de la nube ya codificado.

@@ -19,12 +19,14 @@ UPSTREAM="$(get_option upstream_dns 1.1.1.1)"
 # Our LAN IP (host networking => this is the Home Assistant host IP).
 HOSTIP="$(get_option server_ip '')"
 if [ -z "${HOSTIP}" ] || [ "${HOSTIP}" = "null" ]; then
-    HOSTIP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')"
+    # Read the complete output. Exiting awk early can give ip SIGPIPE under
+    # pipefail, aborting startup even though the route was found.
+    HOSTIP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src" && !found){print $(i+1); found=1}}')"
 fi
 bashio::log.info "LAN IP: ${HOSTIP:-unknown}"
 
 # Preflight: warn clearly if a required port is already taken on the host.
-port_busy() { ss -lntu 2>/dev/null | awk '{print $5}' | grep -qE "[:.]$1\$"; }
+port_busy() { ss -lntu 2>/dev/null | awk -v port="$1" '$5 ~ ("[:.]" port "$") {found=1} END {exit !found}'; }
 if port_busy 443; then
     bashio::log.fatal "Port 443 is already in use on this host. It is REQUIRED (the"
     bashio::log.fatal "device hard-codes discovery on 443). Free it (e.g. move your"
