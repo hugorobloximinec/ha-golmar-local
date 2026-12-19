@@ -32,6 +32,7 @@ import datetime
 import ipaddress
 import json
 import os
+import queue
 import random
 import re
 import select
@@ -50,6 +51,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 
 
 from golmar_config import load_options, option
+from stream_hub import HubSink, StreamHub
 
 _OPTS = load_options()
 
@@ -102,6 +104,7 @@ VIDEO_CHANNEL = int(opt("video_channel", 1) or 1)
 VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF)
 STREAM_PORT = int(opt("stream_port", 34567) or 34567)
 VIDEO_AUDIO = bool(opt("video_audio", False))         # optional G.711 audio mux
+VIDEO_ALWAYS_ON = bool(opt("video_always_on", False)) # keep a shared upstream alive
 
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
@@ -137,6 +140,7 @@ _lock = threading.Lock()
 _ring_until = 0.0
 _wake_until = 0.0
 _video_flowing = threading.Event()
+_stream_hub = StreamHub()
 _last_reconnect = 0.0
 _device_ip = ""            # last IP the monitor connected from (for local door open)
 _disc_lock = threading.Lock()
@@ -202,7 +206,9 @@ def wake_active():
 def should_inject_p2p(last_p2p):
     # A second P2P request can replace the monitor's active media session.
     # Retry only while no video has arrived.
-    return wake_active() and not _video_flowing.is_set() and time.time() - last_p2p > 55
+    retry_seconds = 15 if VIDEO_ALWAYS_ON else 55
+    return (wake_active() and not _video_flowing.is_set() and
+            time.time() - last_p2p > retry_seconds)
 
 
 def _notify_ha_ring():
@@ -1244,13 +1250,13 @@ _stream_busy = threading.Lock()
 
 
 def handle_stream(c):
-    """Serve the monitor's live H.264 as MPEG-TS over HTTP, on demand.
+    """Read one monitor session and mux its live H.264 as MPEG-TS.
 
     Wakes the monitor, reads a fresh per-session stream key from it over the
     local CGI, opens one LAN session with the clean-room client (qvvideo) and
     muxes the H.264 (plus the monitor's G.711 A-law audio, transcoded to AAC
-    when video_audio is on) into MPEG-TS with ffmpeg, streaming until the viewer
-    leaves. One viewer at a time: the monitor has a single media slot."""
+    when video_audio is on) into MPEG-TS with ffmpeg. The destination is either
+    an HTTP viewer or the shared background stream hub."""
     global _wake_until
     import subprocess
     import os
@@ -1520,6 +1526,52 @@ def handle_stream(c):
         log("*** STREAM closed ***")
 
 
+def continuous_video():
+    """Own the single upstream session, reconnecting even with no viewers."""
+    if not VIDEO_CREDENTIAL or not VIDEO_AUTH_VALID or not VIDEO_STREAM_KEY_VALID:
+        log("continuous video: valid video credentials are required")
+        return
+    log("continuous video enabled")
+    while True:
+        if not (MONITOR_IP or _device_ip):
+            time.sleep(5)
+            continue
+        sink = HubSink(_stream_hub)
+        try:
+            handle_stream(sink)
+        except Exception as exc:
+            log(f"continuous video error: {type(exc).__name__}")
+        finally:
+            _stream_hub.end()
+        # Back off when the monitor is unavailable or rejects playback.
+        time.sleep(3 if sink.sent_data else 8)
+
+
+def handle_hub_stream(c):
+    """Serve a subscriber without opening or closing the monitor session."""
+    if not VIDEO_CREDENTIAL or not VIDEO_AUTH_VALID or not VIDEO_STREAM_KEY_VALID:
+        _http_reply(c, "503 Service Unavailable", b"video credentials not configured\n")
+        return
+    client = _stream_hub.subscribe()
+    try:
+        c.settimeout(15)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
+                  b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+        while True:
+            try:
+                chunk = client.get(timeout=60)
+            except queue.Empty:
+                break
+            if chunk is None:
+                break
+            c.sendall(chunk)
+    except OSError:
+        pass
+    finally:
+        _stream_hub.unsubscribe(client)
+        c.close()
+
+
 def control_http(port=8099):
     global _wake_until
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1536,7 +1588,8 @@ def control_http(port=8099):
                 req = b""
             first = req.split(b"\r\n", 1)[0].decode("latin1", "replace") if req else ""
             if "/stream.ts" in first or "/stream.m2ts" in first:
-                threading.Thread(target=handle_stream, args=(c,), daemon=True).start()
+                handler = handle_hub_stream if VIDEO_ALWAYS_ON else handle_stream
+                threading.Thread(target=handler, args=(c,), daemon=True).start()
                 continue  # the stream thread owns and closes this socket
             if "/ring" in first:
                 _http_reply(c, "200 OK", b"ON\n" if ring_active() else b"OFF\n")
@@ -1560,6 +1613,9 @@ def control_http(port=8099):
                       "server_ip": SERVER_IP,
                       "can_open": bool(DEVICE_PASSWORD),
                       "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID and VIDEO_STREAM_KEY_VALID,
+                      "video_always_on": VIDEO_ALWAYS_ON,
+                      "video_flowing": _video_flowing.is_set(),
+                      "video_hub": _stream_hub.status() if VIDEO_ALWAYS_ON else None,
                       "monitor_ip": MONITOR_IP or _device_ip}
                 _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
             elif "/open" in first:
@@ -1649,6 +1705,8 @@ def main():
     _announce_discovery()
     threading.Thread(target=wake_watcher, daemon=True).start()
     threading.Thread(target=control_http, daemon=True).start()
+    if VIDEO_ALWAYS_ON:
+        threading.Thread(target=continuous_video, daemon=True).start()
     threading.Thread(target=serve, args=(1884, handle_mqtt), daemon=True).start()
     threading.Thread(target=serve, args=(1882, handle_mqtt), daemon=True).start()
     serve(443, handle_https)

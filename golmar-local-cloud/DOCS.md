@@ -52,6 +52,7 @@ The add-on uses host networking and must be able to bind **port 443**.
 | `video_stream` | `2` | Sub-stream selector (`ids`): `2` = "low" (CIF). Try `1` for the main stream. |
 | `stream_port` | `34567` | The monitor's local video port (hard-coded on these units; rarely changed). |
 | `video_audio` | `false` | Optionally mux the door station's audio (G.711 A-law → AAC). Enable it if your monitor supplies audio continuously; if the stream fails to start, leave it off. |
+| `video_always_on` | `false` | Keep one live session open even when nobody is viewing. The add-on reconnects after a stream failure and shares the session with all viewers. This keeps the monitor's media channel occupied. |
 
 > **Door open** is a direct local HTTPS unlock (`/tdkcgi`) to the monitor — no
 > cloud, no vendor code. The monitor only answers while awake, so `/open` wakes it
@@ -60,13 +61,15 @@ The add-on uses host networking and must be able to bind **port 443**.
 > Treat the control API as LAN-trusted: anyone who can reach port 8099 can ring
 > `/open`.
 >
-> **Live video** uses the same `device_password`: the add-on reads a per-session
-> key from the monitor over its local CGI, opens the monitor's own video protocol
-> (port `34567`, clean-room reimplementation) and serves it as MPEG-TS at
-> `/stream.ts`, **with the caller's audio** (the station's G.711 A-law transcoded
-> to AAC; turn it off with `video_audio: false`); the integration exposes it as a
-> **camera**. On demand and **one viewer at a time** (the monitor has a single
-> media slot). Needs `ffmpeg` + `cryptography`, both bundled in the image.
+> **Live video** uses the same `device_password`. The add-on reads a per-session
+> key from the monitor over its local CGI, opens the monitor's video protocol
+> on port `34567` and serves MPEG-TS at `/stream.ts`. The integration exposes a
+> **camera**. Set `video_always_on: true` to keep the stream active without a
+> viewer and share it across viewers. The monitor has a single media slot, which
+> remains occupied while streaming. `video_audio: true` optionally transcodes
+> G.711 A-law to AAC. Needs `ffmpeg` and `cryptography`, bundled in the image.
+> `/status` reports `video_flowing` and `video_hub.output_age_seconds` in continuous
+> mode. A null output age means no MPEG-TS has been produced for the current session.
 
 ## Typical flow
 

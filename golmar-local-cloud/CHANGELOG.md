@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.20
+
+- Añade `video_always_on` para mantener una sesión de vídeo activa sin espectadores y reconectarla si se corta.
+- Comparte la sesión entre varios espectadores y mantiene el envío de paquetes de mantenimiento durante esperas de red.
+- Expone el estado de vídeo y la antigüedad de la última salida en `/status`.
+
 ## 0.4.19
 
 - Evita reenviar solicitudes P2P mientras llegan fotogramas, reduciendo las interrupciones del directo.

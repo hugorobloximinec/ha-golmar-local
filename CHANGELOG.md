@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.20
+
+- Añade vídeo continuo opcional, con reconexión automática y varios espectadores.
+
 ## 0.4.19
 
 - Evita interrumpir el directo con solicitudes P2P repetidas y activa el vídeo sin audio por defecto.

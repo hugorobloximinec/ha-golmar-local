@@ -173,16 +173,23 @@ def _build_keepalive(key: bytes) -> bytes:
     return _enc(bytes(h), key) + _enc(trailer, key)
 
 
-def _recv_exact(sock: socket.socket, n: int, deadline: float) -> bytes:
+def _recv_exact(sock: socket.socket, n: int, deadline: float, *,
+                on_wait=None, should_stop=None) -> bytes:
     buf = bytearray()
     while len(buf) < n:
+        if should_stop and should_stop():
+            break
+        if on_wait:
+            on_wait()
         remaining = deadline - time.time()
         if remaining <= 0:
             return bytes(buf)
-        sock.settimeout(remaining)
+        sock.settimeout(min(1.0, remaining) if on_wait else remaining)
         try:
             chunk = sock.recv(n - len(buf))
         except socket.timeout:
+            if on_wait:
+                continue  # preserve partial packets while checking keepalives
             return bytes(buf)
         if not chunk:
             return bytes(buf)
@@ -231,7 +238,7 @@ def stream_media(
     diagnostics: Optional[dict] = None,
     keepalive_interval: float = 8.0,
     connect_timeout: float = 4.0,
-    read_timeout: float = 6.0,
+    read_timeout: float = 20.0,
 ) -> str:
     """Open one LAN live session and push Annex-B H.264 to on_video (and, when
     on_audio is given, raw G.711 A-law to on_audio) until should_stop() is true,
@@ -254,10 +261,18 @@ def stream_media(
 
         buf = bytearray()
         accepted = False
-        last_keepalive = time.time()
+        last_keepalive = time.monotonic()
+
+        def keepalive():
+            nonlocal last_keepalive
+            now = time.monotonic()
+            if accepted and keepalive_interval and now - last_keepalive >= keepalive_interval:
+                sock.sendall(_build_keepalive(key))
+                last_keepalive = now
+
         while not should_stop():
             deadline = time.time() + read_timeout
-            hdr = _recv_exact(sock, 32, deadline)
+            hdr = _recv_exact(sock, 32, deadline, on_wait=keepalive, should_stop=should_stop)
             if len(hdr) < 32:
                 return "no data (asleep?)" if not accepted else "stream ended"
             ph = _dec(hdr, key)
@@ -272,7 +287,8 @@ def stream_media(
             want = mps if is_media else cps
             if not (0 < want <= 5 * 1024 * 1024):
                 continue
-            payload = _recv_exact(sock, want, deadline)
+            payload = _recv_exact(sock, want, time.time() + read_timeout,
+                                  on_wait=keepalive, should_stop=should_stop)
             if len(payload) < want:
                 return "truncated payload"
             if ptype in _PLAY_REPLY_TYPES:
@@ -280,6 +296,7 @@ def stream_media(
                     return f"play rejected (status {ph[11]})"
                 accepted = True
             elif is_media:
+                accepted = True  # some monitors begin media without a play reply
                 data = (_dec(payload[:cps], key) + payload[cps:]) if cps else payload
                 stats["media_bytes"] = stats.get("media_bytes", 0) + len(data)
                 buf += data
@@ -293,13 +310,6 @@ def stream_media(
                 stats["pending_bytes"] = len(buf)
                 if len(buf) > 8 * 1024 * 1024:
                     return "media buffer exceeded"
-            now = time.time()
-            if accepted and keepalive_interval and now - last_keepalive >= keepalive_interval:
-                try:
-                    sock.sendall(_build_keepalive(key))
-                except OSError:
-                    return "keepalive failed"
-                last_keepalive = now
         return "stopped"
     finally:
         try:

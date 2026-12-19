@@ -34,6 +34,17 @@ class MQTTFramingTests(unittest.TestCase):
             qvemu._video_flowing.set()
             self.assertFalse(qvemu.should_inject_p2p(0))
 
+    def test_continuous_video_retries_after_a_shorter_interval(self):
+        self.addCleanup(qvemu._video_flowing.clear)
+        qvemu._video_flowing.clear()
+        with patch.object(qvemu, "VIDEO_ALWAYS_ON", True), \
+             patch.object(qvemu, "wake_active", return_value=True), \
+             patch.object(qvemu.time, "time", return_value=100):
+            self.assertTrue(qvemu.should_inject_p2p(80))
+            self.assertFalse(qvemu.should_inject_p2p(90))
+            qvemu._video_flowing.set()
+            self.assertFalse(qvemu.should_inject_p2p(0))
+
     def test_fragmented_connect_and_combined_subscribe_ping(self):
         client, server = socket.socketpair()
         client.settimeout(3)
