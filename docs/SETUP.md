@@ -52,7 +52,7 @@ step is below.
 
 One click (adds the add-on repository):
 
-[![Open your Home Assistant instance and add this add-on repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsantirguez%2Fha-golmar-local)
+[![Open your Home Assistant instance and add this add-on repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fhugorobloximinec%2Fha-golmar-local)
 
 …or manually: Settings → Add-ons → Add-on Store → ⋮ (top right) → **Repositories**
 → paste this repository's URL → **Add**. Then install **Golmar Local Cloud**. Do
@@ -139,8 +139,10 @@ contacts the internet.
 > If you turn `auto_offline` off, switch it yourself: set `mode: offline` and
 > restart the add-on.
 
-The captured discovery + shadow live only in `/data` (git-ignored). Keep a backup
-of that folder.
+The captured discovery and shadow are in `/config/data` inside the add-on.
+Find them in the add-on's public configuration folder under `app_configs`
+(formerly `addon_configs`). Keep a private backup. TLS files are in
+`ssl/golmar_local_cloud/`.
 
 ## 5. Home Assistant entities (the `golmar_local` integration)
 
@@ -294,7 +296,7 @@ mind:
 - **Never port-forward** `8099`, `443`, `1882`, `1884` or `53` to the internet.
   Keep the door station and the add-on on a trusted segment; ideally put the
   monitor on a firewalled IoT VLAN that can only reach the add-on.
-- The captured data in the add-on's `/data` (discovery blob + IoT shadow) holds
+- The captured data in the add-on's `/config/data` (discovery blob + IoT shadow) holds
   **device identifiers and possibly cloud credentials** — keep it private, don't
   publish it. `device_password` is a secret.
 - This is **experimental, reverse-engineered software with no warranty**; it
@@ -307,8 +309,9 @@ See [SECURITY.md](../SECURITY.md) for the full policy and how to report issues.
 - **Monitor won't re-link after an add-on restart** (`reconnect_age` stays
   `99999` for many minutes): toggle the monitor's **Wi-Fi** off/on. A full power
   cycle is a last resort. Avoid restarting the add-on repeatedly in a row.
-- **TLS FAILED (monitor rejects cert)** in the log: delete `/data/cert.pem` and
-  `/data/key.pem` and restart so a fresh cert is generated.
+- **TLS FAILED (monitor rejects cert)** in the log: check the TLS files under
+  `ssl/golmar_local_cloud/`. Back up both files before replacing the pair.
+  See the add-on documentation for migration and regeneration details.
 - **No doorbell event on a call**: confirm `mode: offline`, `devid` is set
   (`/status`), and that you completed bootstrap (`have_shadow: true`). Set
   `verbose: true` temporarily to see the MQTT traffic in the log.

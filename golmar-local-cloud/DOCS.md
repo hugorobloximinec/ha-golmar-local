@@ -1,8 +1,8 @@
 # Golmar Local Cloud (add-on)
 
 Local emulator of the Golmar/Quvii cloud for a door station you own. See the
-repository [README](https://github.com/santirguez/ha-golmar-local) and
-[setup guide](https://github.com/santirguez/ha-golmar-local/blob/main/docs/SETUP.md)
+repository [README](https://github.com/hugorobloximinec/ha-golmar-local) and
+[setup guide](https://github.com/hugorobloximinec/ha-golmar-local/blob/main/docs/SETUP.md)
 for the full picture; this page documents the add-on options only.
 
 > Not affiliated with Golmar/Quvii. Ships no device data. Use only with your own
@@ -84,8 +84,43 @@ unlock) and `/stream.ts` (live MPEG-TS) — the last two only when
 `device_password` is set. Used by the `golmar_local` integration (and usable from
 manual automations or as a Generic Camera / go2rtc source).
 
-## Data & privacy
+## Files and Home Assistant paths
 
-Everything device-specific (certificate, learned device id, captured discovery
-blob and IoT shadow, snapshots) is stored under the add-on's `/data` directory
-only. It contains identifiers and cloud tokens — **never** publish it.
+| In the add-on | In Home Assistant | Contents |
+|---|---|---|
+| `/config/config.json` | App configuration folder, `golmar_local_cloud/config.json` (the folder name includes the app ID) | Optional JSON overrides |
+| `/config/data/` | The same app configuration folder, `data/` | Captures, snapshots, logs and device state |
+| `/ssl/golmar_local_cloud/cert.pem` | `ssl/golmar_local_cloud/cert.pem` | Generated TLS certificate |
+| `/ssl/golmar_local_cloud/key.pem` | `ssl/golmar_local_cloud/key.pem` | Private TLS key |
+| `/data/options.json` | Managed privately by the Supervisor | Options from the add-on Configuration tab |
+| `/config/data/supervisor-options.json` | The same app configuration folder, `data/` | Snapshot of Supervisor options for inspection |
+
+The Supervisor reserves `/data` for private add-on storage. The emulator's
+application data is now written to `/config/data`, accessible through the app
+configuration share (`app_configs`, formerly `addon_configs`). At first start,
+existing application files in the old `/data` are copied there. An existing TLS
+pair is copied from `/data` to `/ssl/golmar_local_cloud`. Original files are
+retained. A snapshot of the Supervisor's private `options.json` is written to
+`data/supervisor-options.json` at each start for inspection. It can contain
+secrets. Edits to the snapshot are ignored and replaced at the next start.
+Edit options in the Configuration tab or `config.json`, then restart.
+
+The add-on creates `config.json` containing `{}` on first start. The
+Configuration tab supplies the defaults; keys in `config.json` override them.
+For example, `{"video_audio": false}` disables stream audio. Restart after
+editing. Environment variables take precedence when running outside HA.
+
+Use the Samba share app and enable `app_configs` (or `addon_configs` on older
+versions) and `ssl` to browse these folders. The app ID prefix varies by
+installation. The main Home Assistant `config` share is a different folder.
+
+If TLS preparation fails, check the add-on log. An incomplete or mismatched
+pair in `ssl/golmar_local_cloud/` is never overwritten automatically. To
+regenerate the pair, stop the add-on, back up and delete both `cert.pem` and
+`key.pem` from `ssl/golmar_local_cloud/`, then start the add-on. Once the first
+startup has completed, old copies in `/data` will not be imported again. Keep
+the `.tls-initialized` file in the app's `data/` folder so regeneration works
+as expected. A new pair is generated when the add-on starts.
+
+**Privacy:** data and backups can contain device IDs, cloud credentials and
+snapshots. Protect the private key and never publish these files.

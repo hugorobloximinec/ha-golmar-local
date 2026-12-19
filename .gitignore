@@ -28,6 +28,12 @@ uploads/
 # Opciones de ejecución del add-on (pueden llevar rutas/red locales)
 options.json
 /data/
+**/data/
+/golmar-local-cloud/config.json
+/golmar-local-cloud/ssl/
+/standalone/config/
+/standalone/ssl/
+.captured
 # Varios
 __pycache__/
 *.pyc

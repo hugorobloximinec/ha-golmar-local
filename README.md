@@ -133,11 +133,11 @@ Two pieces, in this one repo:
 
 Add-on repository (the local-cloud emulator):
 
-[![Open your Home Assistant instance and add this add-on repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsantirguez%2Fha-golmar-local)
+[![Open your Home Assistant instance and add this add-on repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fhugorobloximinec%2Fha-golmar-local)
 
 Integration, via HACS / the **Marketplace**:
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=santirguez&repository=ha-golmar-local&category=integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=hugorobloximinec&repository=ha-golmar-local&category=integration)
 
 > These buttons open your Home Assistant and pre-fill the repository; just
 > confirm, then install the add-on / add the integration from there.
@@ -214,7 +214,7 @@ A few things you must know:
   certificate generated on your own instance; your network becomes the trust
   boundary.
 - **Captured data is sensitive.** Bootstrap stores your device's discovery blob
-  and IoT shadow in the add-on's `/data`; these hold device identifiers and may
+  and IoT shadow in the add-on's `/config/data`; these hold device identifiers and may
   hold cloud credentials. Keep that private — don't commit or share it (the
   repo's `.gitignore` already excludes it). `device_password` (your bind code) is
   a secret too.

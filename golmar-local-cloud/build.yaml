@@ -3,5 +3,5 @@ build_from:
   amd64: ghcr.io/home-assistant/amd64-base:3.19
 labels:
   org.opencontainers.image.title: Golmar Local Cloud
-  org.opencontainers.image.source: https://github.com/santirguez/ha-golmar-local
+  org.opencontainers.image.source: https://github.com/hugorobloximinec/ha-golmar-local
   org.opencontainers.image.licenses: Apache-2.0

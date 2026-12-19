@@ -2,28 +2,26 @@
 # shellcheck shell=bash
 set -e
 
-CERT=/data/cert.pem
-KEY=/data/key.pem
-DHOST="$(bashio::config 'discovery_host')"
-BHOST="$(bashio::config 'broker_host')"
-UPSTREAM="$(bashio::config 'upstream_dns')"
+export SUPERVISOR_DATA_DIR=/data
+export GOLMAR_LEGACY_DATA_DIR=/data
+export DATA_DIR=/config/data
+export GOLMAR_CONFIG_FILE=/config/config.json
+export TLS_CERT=/ssl/golmar_local_cloud/cert.pem
+export TLS_KEY=/ssl/golmar_local_cloud/key.pem
+
+# Prepare the user config and the TLS pair before starting the emulator.
+python3 /opt/golmar_config.py prepare
+get_option() { python3 /opt/golmar_config.py get "$1" "$2"; }
+DHOST="$(get_option discovery_host golmar.qvcloud.net)"
+BHOST="$(get_option broker_host mqttsr1.qvcloud.net)"
+UPSTREAM="$(get_option upstream_dns 1.1.1.1)"
 
 # Our LAN IP (host networking => this is the Home Assistant host IP).
-HOSTIP="$(bashio::config 'server_ip')"
+HOSTIP="$(get_option server_ip '')"
 if [ -z "${HOSTIP}" ] || [ "${HOSTIP}" = "null" ]; then
     HOSTIP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')"
 fi
 bashio::log.info "LAN IP: ${HOSTIP:-unknown}"
-
-# One self-signed certificate, generated at home. The monitor does not validate
-# the CA, so the common name is cosmetic. It never leaves the data dir.
-if [ ! -f "${CERT}" ] || [ ! -f "${KEY}" ]; then
-    bashio::log.info "Generating self-signed TLS certificate (first run)..."
-    openssl req -x509 -newkey rsa:2048 -nodes \
-        -keyout "${KEY}" -out "${CERT}" -days 3650 \
-        -subj "/CN=${DHOST:-golmar.qvcloud.net}" \
-        -addext "subjectAltName=DNS:${DHOST:-golmar.qvcloud.net},DNS:${BHOST:-mqttsr1.qvcloud.net},DNS:*.qvcloud.net,DNS:*.amazonaws.com,DNS:*.aliyuncs.com" >/dev/null 2>&1
-fi
 
 # Preflight: warn clearly if a required port is already taken on the host.
 port_busy() { ss -lntu 2>/dev/null | awk '{print $5}' | grep -qE "[:.]$1\$"; }
@@ -37,7 +35,7 @@ fi
 
 # Optional built-in DNS: answer the vendor hostnames -> us, forward the rest.
 # Removes the need for AdGuard/Pi-hole rewrites; just point your clients' DNS here.
-if bashio::config.true 'dns_server'; then
+if [ "$(get_option dns_server false)" = "true" ]; then
     if port_busy 53; then
         bashio::log.warning "dns_server is on but port 53 is busy; skipping the DNS server."
     else
@@ -60,8 +58,5 @@ EOF
     fi
 fi
 
-bashio::log.info "Starting Golmar local cloud emulator (mode=$(bashio::config 'mode'))..."
-export DATA_DIR=/data
-export TLS_CERT="${CERT}"
-export TLS_KEY="${KEY}"
+bashio::log.info "Starting Golmar local cloud emulator (mode=$(get_option mode bootstrap))..."
 exec python3 /opt/qvemu.py

@@ -1,0 +1,16 @@
+.git
+**/__pycache__
+**/*.pyc
+**/*.pem
+**/*.key
+**/*.crt
+**/options.json
+**/config.json
+**/data
+**/ssl
+**/uploads
+**/capture.log*
+**/iot_responses.json
+**/discovery_cache.bin
+**/device.json
+**/.captured

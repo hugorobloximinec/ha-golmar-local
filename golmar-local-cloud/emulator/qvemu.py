@@ -44,29 +44,18 @@ import threading
 import time
 
 # --------------------------------------------------------------------------- #
-# Configuration (add-on options.json merged with environment overrides)
+# Configuration (Supervisor options, user config, then environment overrides)
 # --------------------------------------------------------------------------- #
 DATA = os.environ.get("DATA_DIR", "/data")
 
 
-def _load_options():
-    opts = {}
-    try:
-        with open(os.path.join(DATA, "options.json")) as fh:
-            v = json.load(fh)
-            if isinstance(v, dict):
-                opts = v
-    except Exception:
-        pass
-    return opts
+from golmar_config import load_options, option
 
-
-_OPTS = _load_options()
+_OPTS = load_options()
 
 
 def opt(key, default=None, cast=None):
-    env = os.environ.get(key.upper())
-    val = env if env is not None else _OPTS.get(key, default)
+    val = option(_OPTS, key, default)
     if cast and val is not None:
         try:
             val = cast(val)
@@ -86,7 +75,7 @@ SERVER_IP_FORCED = opt("server_ip", "") or ""
 FORCE_QUERY_DELAY_MS = int(opt("force_query_delay_ms", 15000) or 15000)
 RING_SECONDS = int(opt("ring_seconds", 30) or 30)
 # URL del webhook de HA para avisar del timbre al instante (push, no polling).
-HA_RING_WEBHOOK = opt("ha_ring_webhook", "http://192.168.2.156:8123/api/webhook/golmar_portal_ring")
+HA_RING_WEBHOOK = opt("ha_ring_webhook", "") or ""
 WAKE_SECONDS = int(opt("wake_seconds", 90) or 90)
 PUBACK = bool(opt("puback", True))
 VERBOSE = bool(opt("verbose", False))
@@ -208,6 +197,9 @@ def wake_active():
 def _notify_ha_ring():
     """POST a fuego-y-olvido al webhook de HA para que reaccione al timbre al
     instante (push) en vez de sondear /status. Nunca bloquea al llamante."""
+    if not HA_RING_WEBHOOK:
+        return
+
     def _do():
         try:
             import urllib.request
@@ -215,7 +207,7 @@ def _notify_ha_ring():
                 headers={"Content-Type": "application/json"}, method="POST")
             urllib.request.urlopen(req, timeout=3).read()
         except Exception as e:
-            log(f"HA ring webhook failed: {e!r}")
+            log(f"HA ring webhook failed: {type(e).__name__}")
     threading.Thread(target=_do, daemon=True).start()
 
 def flag_ring(source, detail=""):

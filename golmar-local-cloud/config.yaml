@@ -1,11 +1,11 @@
 # Home Assistant add-on manifest
 name: Golmar Local Cloud
-version: "0.4.6"
+version: "0.4.7"
 slug: golmar_local_cloud
 description: >-
   Local emulator of the Golmar/Quvii cloud so an ART4HW / G2Call+ video
   door station keeps working fully offline. Not affiliated with Golmar/Quvii.
-url: https://github.com/santirguez/ha-golmar-local
+url: https://github.com/hugorobloximinec/ha-golmar-local
 arch:
   - aarch64
   - amd64
@@ -13,6 +13,13 @@ init: false
 # The monitor connects to fixed cloud hostnames on 443/MQTT; host networking lets
 # the add-on answer on the host IP that your DNS rewrite points those hostnames to.
 host_network: true
+# The app configuration is separate from Home Assistant's configuration.
+# Keep the TLS pair in its own directory under the shared SSL folder.
+map:
+  - type: addon_config
+    read_only: false
+  - type: ssl
+    read_only: false
 # Push a discovery message so the golmar_local integration is offered automatically.
 hassio_api: true
 discovery:
@@ -54,6 +61,7 @@ options:
   video_stream: 2
   stream_port: 34567
   video_audio: true
+  ha_ring_webhook: ""
 schema:
   mode: list(bootstrap|offline)
   auto_offline: bool
@@ -77,3 +85,4 @@ schema:
   video_stream: int(1,4)
   stream_port: int(1,65535)
   video_audio: bool
+  ha_ring_webhook: password?
