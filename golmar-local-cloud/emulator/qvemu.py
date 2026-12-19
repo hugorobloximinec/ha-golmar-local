@@ -1364,7 +1364,8 @@ def handle_stream(c):
             return
         audio_on = VIDEO_AUDIO
         aud_w = None
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts"]
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts",
+               "-probesize", "32768", "-analyzeduration", "1000000", "-fpsprobesize", "0"]
         if audio_on:
             aud_r, aud_w = os.pipe()
             # Clean, monotonic timestamps: assign the video PTS from a nominal
@@ -1376,6 +1377,7 @@ def handle_stream(c):
             # Bound how long the muxer waits for the slower input. A zero
             # limit can buffer indefinitely when a track has no packets yet.
             cmd += ["-thread_queue_size", "512", "-f", "h264", "-framerate", "20", "-i", "pipe:0",
+                    "-probesize", "32", "-analyzeduration", "100000",
                     "-thread_queue_size", "512", "-f", "alaw", "-ar", "8000", "-ac", "1",
                     "-i", f"pipe:{aud_r}",
                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
@@ -1459,15 +1461,39 @@ def handle_stream(c):
             ff.stdin.write(b)
             ff.stdin.flush()
 
-        def _write_audio(b):
-            os.write(aud_w, b)
+        def _write_audio_clock():
+            # Keep the A-law input clock moving if the monitor sends no audio.
+            pending = bytearray()
+            tick = time.monotonic()
+            while not stop["v"]:
+                try:
+                    while True:
+                        block = aq.get_nowait()
+                        if block is None:
+                            return
+                        pending.extend(block)
+                except queue.Empty:
+                    pass
+                if len(pending) > 8000:
+                    del pending[:-8000]
+                block = bytes(pending[:160])
+                del pending[:160]
+                block = block.ljust(160, b"\xd5")
+                try:
+                    os.write(aud_w, block)
+                except OSError:
+                    stop["v"] = True
+                    return
+                tick += 0.02
+                delay = tick - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                else:
+                    tick = time.monotonic()
 
         threading.Thread(target=_pipe_writer, args=(vq, _write_video), daemon=True).start()
         if audio_on:
-            # prime ~200 ms of A-law silence (0xD5) so ffmpeg starts the audio
-            # track at once, even if the first real frame is a moment away
-            _enqueue(aq, b"\xd5" * 1600)
-            threading.Thread(target=_pipe_writer, args=(aq, _write_audio), daemon=True).start()
+            threading.Thread(target=_write_audio_clock, daemon=True).start()
 
         def feed():
             def on_video(b):

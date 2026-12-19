@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.22
+
+- Corrige el arranque de vídeo con audio activado cuando el monitor no envía sonido.
+
 ## 0.4.21
 
 - Corrige el arranque del vídeo sin audio mediante empaquetado MPEG-TS directo.

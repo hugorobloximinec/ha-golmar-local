@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.22
+
+- Mantiene la entrada de audio de FFmpeg activa con silencio cuando el monitor no envía audio.
+- Ajusta la detección de pistas para que el vídeo arranque sin esperar audio.
+
 ## 0.4.21
 
 - Genera el flujo MPEG-TS de vídeo directamente al recibir un fotograma clave, evitando bloqueos de FFmpeg al arrancar.
