@@ -1,6 +1,6 @@
 # Home Assistant add-on manifest
 name: Golmar Local Cloud
-version: "0.4.12"
+version: "0.4.13"
 slug: golmar_local_cloud
 description: >-
   Local emulator of the Golmar/Quvii cloud so an ART4HW / G2Call+ video
@@ -53,6 +53,7 @@ options:
   puback: true
   verbose: false
   device_password: ""
+  video_auth_code: ""
   monitor_ip: ""
   door_channel: 1
   lock_number: 1
@@ -77,6 +78,7 @@ schema:
   puback: bool
   verbose: bool
   device_password: password?
+  video_auth_code: password?
   monitor_ip: str?
   door_channel: int(1,8)
   lock_number: int(1,8)

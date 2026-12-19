@@ -27,6 +27,8 @@ uploads/
 !custom_components/golmar_local/brand/*.png
 # Opciones de ejecución del add-on (pueden llevar rutas/red locales)
 options.json
+.golmar-video-auth-code.txt
+video_auth_code.txt
 /data/
 **/data/
 /golmar-local-cloud/config.json

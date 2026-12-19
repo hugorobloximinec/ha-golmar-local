@@ -88,8 +88,11 @@ LOCK_NUMBER = int(opt("lock_number", 1) or 1)
 DOOR_PW_SHA256 = bool(opt("door_password_sha256", True))
 
 # Live video (local 34567 stream, clean-room reimplementation in qvvideo.py).
-# Needs a device password, ffmpeg and the cryptography module in the image; the
+# A cloud-issued auth code can override the label code for video only. The
 # monitor IP is auto-detected like the door. Served on demand at /stream.ts.
+VIDEO_AUTH_CODE = (opt("video_auth_code", "") or "").strip()
+VIDEO_AUTH_VALID = not VIDEO_AUTH_CODE or bool(re.fullmatch(r"[0-9a-fA-F]{64}", VIDEO_AUTH_CODE))
+VIDEO_CREDENTIAL = VIDEO_AUTH_CODE or DEVICE_PASSWORD
 VIDEO_CHANNEL = int(opt("video_channel", 1) or 1)
 VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF)
 STREAM_PORT = int(opt("stream_port", 34567) or 34567)
@@ -1221,8 +1224,11 @@ def handle_stream(c):
     import os
     import queue
     import select
-    if not DEVICE_PASSWORD:
-        _http_reply(c, "503 Service Unavailable", b"device_password not set\n")
+    if not VIDEO_AUTH_VALID:
+        _http_reply(c, "503 Service Unavailable", b"video_auth_code must be 64 hex characters\n")
+        return
+    if not VIDEO_CREDENTIAL:
+        _http_reply(c, "503 Service Unavailable", b"video credentials not set\n")
         return
     host = MONITOR_IP or _device_ip
     if not host:
@@ -1262,17 +1268,21 @@ def handle_stream(c):
         key_error = "no response"
         for _ in range(6):
             try:
-                key = qvvideo.fetch_stream_key(host, DEVICE_PASSWORD)
+                key = qvvideo.fetch_stream_key(host, VIDEO_CREDENTIAL)
                 key_error = "response without key"
             except qvvideo.StreamKeyError as exc:
                 key = None
                 key_error = str(exc)
+                if exc.auth_rejected:
+                    break  # Do not retry a rejected credential.
             except Exception as exc:
                 key = None
                 code = getattr(exc, "code", None)
                 reason = getattr(exc, "reason", None)
                 if isinstance(code, int):
                     key_error = f"HTTP {code}"
+                    if code in (401, 403):
+                        break
                 elif isinstance(reason, BaseException):
                     key_error = f"{type(exc).__name__}/{type(reason).__name__}"
                     errno = getattr(reason, "errno", None)
@@ -1384,7 +1394,7 @@ def handle_stream(c):
                 _enqueue(aq, b)
             try:
                 reason = qvvideo.stream_media(
-                    host, DEVICE_PASSWORD, key,
+                    host, VIDEO_CREDENTIAL, key,
                     channel=VIDEO_CHANNEL, stream=VIDEO_STREAM,
                     on_video=on_video, on_audio=on_audio if audio_on else None,
                     should_stop=lambda: stop["v"])
@@ -1479,7 +1489,7 @@ def control_http(port=8099):
                       "have_discovery": bool(_disc_cache["body"]),
                       "server_ip": SERVER_IP,
                       "can_open": bool(DEVICE_PASSWORD),
-                      "can_stream": bool(DEVICE_PASSWORD),
+                      "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID,
                       "monitor_ip": MONITOR_IP or _device_ip}
                 _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
             elif "/open" in first:

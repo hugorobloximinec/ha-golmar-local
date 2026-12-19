@@ -69,8 +69,22 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def is_encoded_auth_code(value: str) -> bool:
+    """Return whether the value is a SHA-256 device authentication code."""
+    return bool(re.fullmatch(r"[0-9a-fA-F]{64}", value))
+
+
+def encode_auth_code(value: str) -> str:
+    """Encode a label code, or preserve an already encoded cloud auth code."""
+    return value if is_encoded_auth_code(value) else _sha(value)
+
+
 class StreamKeyError(ValueError):
     """A CGI response without a stream key, with safe diagnostic details."""
+
+    def __init__(self, message: str, codes=()):
+        super().__init__(message)
+        self.auth_rejected = "401" in codes or "-4" in codes
 
 
 def fetch_stream_key(
@@ -87,14 +101,14 @@ def fetch_stream_key(
     The monitor only serves its CGI while awake, so wake it first.
     """
     env = ET.Element("envelope")
+    header = ET.SubElement(env, "header")
+    ET.SubElement(header, "security").text = "username"
+    ET.SubElement(header, "username").text = "adminapp2"
+    ET.SubElement(header, "password").text = encode_auth_code(device_password)
+    ET.SubElement(header, "passwordencode").text = "1"
     body = ET.SubElement(env, "body")
     ET.SubElement(body, "command").text = "get.device.streamkey"
     ET.SubElement(body, "content")
-    header = ET.SubElement(env, "header")
-    ET.SubElement(header, "password").text = _sha(device_password)
-    ET.SubElement(header, "passwordencode").text = "1"
-    ET.SubElement(header, "security").text = "username"
-    ET.SubElement(header, "username").text = "adminapp2"
     xml = b'<?xml version="1.0" encoding="utf-8"?>' + ET.tostring(env)
     req = urllib.request.Request(
         f"{scheme}://{host}:{port}/tdkcgi",
@@ -121,11 +135,11 @@ def fetch_stream_key(
         if tag in ("error", "code", "result") and re.fullmatch(r"-?\d{1,8}", value):
             codes.append(value)
     raise StreamKeyError(f"CGI without key; codes={','.join(codes) or 'none'}; "
-                         f"tags={','.join(tags[:12]) or 'none'}")
+                         f"tags={','.join(tags[:12]) or 'none'}", codes)
 
 
 def _build_play(device_password: str, channel: int, stream: int, key: bytes) -> bytes:
-    auth = _sha(device_password)  # LAN stream auth = sha256(device password)
+    auth = encode_auth_code(device_password)
     body = (
         b"adminapp2&&"
         + auth.encode("ascii")

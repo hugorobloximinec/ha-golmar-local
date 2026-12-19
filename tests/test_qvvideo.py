@@ -31,6 +31,24 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(xml.findtext(".//command"), "get.device.streamkey")
         self.assertEqual(xml.findtext(".//password"),
                          hashlib.sha256(b"test-password").hexdigest())
+        self.assertEqual([element.tag for element in xml], ["header", "body"])
+        self.assertEqual([element.tag for element in xml.find("header")],
+                         ["security", "username", "password", "passwordencode"])
+
+    def test_encoded_auth_code_is_not_hashed_twice(self):
+        code = "ab" * 32
+        self.assertTrue(qvvideo.is_encoded_auth_code(code))
+        self.assertFalse(qvvideo.is_encoded_auth_code("not-a-hash"))
+        self.assertEqual(qvvideo.encode_auth_code(code), code)
+        with patch.object(qvvideo, "_enc", side_effect=lambda data, key: data):
+            packet = qvvideo._build_play(code, 1, 2, b"0" * 32)
+        self.assertIn(b"adminapp2&&" + code.encode() + b"\x00", packet)
+        with patch("urllib.request.build_opener") as build:
+            build.return_value.open.return_value = io.BytesIO(
+                b"<envelope><key>test-key</key></envelope>")
+            qvvideo.fetch_stream_key("192.168.1.2", code)
+        xml = ET.fromstring(build.return_value.open.call_args.args[0].data)
+        self.assertEqual(xml.findtext("./header/password"), code)
 
     def test_stream_key_response_variants_and_safe_errors(self):
         with patch("urllib.request.build_opener") as build:
@@ -44,6 +62,13 @@ class VideoTests(unittest.TestCase):
         self.assertIn("codes=-12", str(caught.exception))
         self.assertIn("tags=envelope,error,message", str(caught.exception))
         self.assertNotIn("secret value", str(caught.exception))
+        self.assertFalse(caught.exception.auth_rejected)
+        with patch("urllib.request.build_opener") as build:
+            build.return_value.open.return_value = io.BytesIO(
+                b"<envelope><body><error>401</error></body></envelope>")
+            with self.assertRaises(qvvideo.StreamKeyError) as rejected:
+                qvvideo.fetch_stream_key("192.168.1.2", "test")
+        self.assertTrue(rejected.exception.auth_rejected)
 
 
 if __name__ == "__main__":

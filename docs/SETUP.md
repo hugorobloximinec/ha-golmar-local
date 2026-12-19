@@ -241,6 +241,34 @@ itself over its local CGI, so the whole path stays offline.
 1. Set **`device_password`** in the add-on options (the same one used for the
    door), then restart the add-on and **reload the integration** (or restart HA).
    A **camera** entity appears (only while `can_stream` is true).
+   If the CGI returns `401` with the label code, some firmware requires the
+   device's cloud-issued `out-auth-code` instead. Set that 64-character hex
+   value in the optional **`video_auth_code`** field for video only. The label
+   code remains in `device_password`. The add-on does not obtain the cloud
+   code automatically. Treat both values as secrets.
+
+   An optional local tool can request the code from the Golmar cloud. From a
+   clone of this repository, run `python tools/get_video_auth_code.py` and
+   enter your G2Call+ account details when prompted. The password is hidden
+   and is never saved. The tool writes the code to
+   `~/.golmar-video-auth-code.txt` without printing it. Copy the file's contents
+   to `video_auth_code` in the add-on options, restart the add-on, and delete
+   the local file when finished. Do not share the code.
+
+   If Pi-hole redirects `golmar.qvcloud.net` to Home Assistant, provide the
+   cloud's public IP with `--cloud-ip`. On Windows PowerShell, for example,
+
+   ```powershell
+   $cloudIp = Resolve-DnsName golmar.qvcloud.net -Server 1.1.1.1 -Type A |
+     Where-Object Type -eq A | Select-Object -First 1 -ExpandProperty IPAddress
+   python tools/get_video_auth_code.py --cloud-ip $cloudIp
+   ```
+
+   The tool verifies the cloud certificate against a pinned fingerprint before
+   sending credentials. It stops if the fingerprint changes. The cloud login
+   and device-list flow follows the Golmar client documented by
+   [Pablo Pazos](https://github.com/pablopr/homeassistant-golmar), with the MIT
+   notice in `tools/THIRD_PARTY_NOTICES.txt`.
 2. Open the camera in Home Assistant. The add-on wakes the monitor, holds its
    media slot while you watch, and streams; it stops when you close the view.
 
