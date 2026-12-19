@@ -1,7 +1,8 @@
 # Home Assistant add-on manifest
 name: Golmar Local Cloud (online)
-version: "0.4.28"
+version: "0.4.29"
 slug: golmar_local_cloud
+stage: experimental
 description: >-
   Experimental online branch for Golmar/G2Call+ and Home Assistant.
   Keeps the vendor cloud connection available for the official app.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.29
+
+- Marca el complemento de la rama online como experimental en la tienda de Home Assistant.
+
 ## 0.4.28
 
 - Distingue el complemento y el repositorio de la rama online en la tienda de Home Assistant.
