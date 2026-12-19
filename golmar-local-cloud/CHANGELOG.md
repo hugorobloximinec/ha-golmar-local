@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.27
+
+- Añade el modo experimental online con conexión continua a la nube y verificación de su certificado.
+- Conserva las respuestas de descubrimiento y MQTT de Golmar y detecta el evento de timbre para Home Assistant.
+- Da prioridad a las solicitudes de vídeo de la nube y permite una foto local opcional al llamar.
+
 ## 0.4.26
 
 - Evita que la detección de la IP y los puertos interrumpa el arranque por SIGPIPE.

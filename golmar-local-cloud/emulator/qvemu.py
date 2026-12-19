@@ -54,6 +54,9 @@ from golmar_config import load_options, option
 from mpegts_video import H264TsMuxer
 from qvdoor import unlock_envelope
 from stream_hub import HubSink, StreamHub, VideoDemand
+from cloud_transport import (connect_pinned, discovery_request, relay_discovery,
+                             tunnel_cloud, is_lan_client, MAX_HTTP_BODY)
+from ring_snapshot import capture_snapshot
 
 _OPTS = load_options()
 
@@ -68,7 +71,7 @@ def opt(key, default=None, cast=None):
     return val
 
 
-MODE = str(opt("mode", "offline")).lower()           # bootstrap | offline
+MODE = str(opt("mode", "offline")).lower()           # bootstrap | offline | online
 AUTO_OFFLINE = bool(opt("auto_offline", True))        # flip to offline once captured
 DNS_SERVER = bool(opt("dns_server", False))           # handled by run.sh; reported in /status
 DISCOVERY_HOST = opt("discovery_host", "golmar.qvcloud.net")
@@ -108,6 +111,7 @@ VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF
 STREAM_PORT = int(opt("stream_port", 34567) or 34567)
 VIDEO_AUDIO = bool(opt("video_audio", False))         # optional G.711 audio mux
 VIDEO_ALWAYS_ON = bool(opt("video_always_on", False)) # keep a shared upstream alive
+ONLINE_RING_SNAPSHOT = bool(opt("online_ring_snapshot", False))
 
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
@@ -141,6 +145,8 @@ ALARM_EVENT_RE = re.compile(
 
 _lock = threading.Lock()
 _ring_until = 0.0
+_ring_started_at = 0.0
+_snapshot_capture_lock = threading.Lock()
 _wake_until = 0.0
 _video_flowing = threading.Event()
 _last_audio_at = 0.0
@@ -151,6 +157,28 @@ _last_reconnect = 0.0
 _device_ip = ""            # last IP the monitor connected from (for local door open)
 _disc_lock = threading.Lock()
 _disc_cache = {"body": None, "ts": 0.0}
+_online_mqtt = threading.Event()
+_online_mqtt_lock = threading.Lock()
+_online_mqtt_count = 0
+_online_cloud_until = 0.0
+_online_inject_lock = threading.Lock()
+_online_last_inject = 0.0
+
+
+def cloud_video_recent():
+    return _runtime_mode == "online" and time.monotonic() < _online_cloud_until
+
+
+def note_cloud_video(payload):
+    """Give a cloud video request priority over a local preview."""
+    global _online_cloud_until
+    try:
+        message = json.loads(payload)
+        if (message.get("header") or {}).get("command") == "p2pconnect":
+            _online_cloud_until = time.monotonic() + 90
+            log("online: cloud video request received; local preview deferred")
+    except (ValueError, TypeError, AttributeError):
+        pass
 
 
 def _note_device_ip(ip):
@@ -210,7 +238,7 @@ def wake_active():
 
 
 def video_wanted():
-    return VIDEO_ALWAYS_ON or _video_demand.wanted()
+    return not cloud_video_recent() and (VIDEO_ALWAYS_ON or _video_demand.wanted())
 
 
 def request_video_preview():
@@ -223,7 +251,7 @@ def should_inject_p2p(last_p2p):
     # A second P2P request can replace the monitor's active media session.
     # Retry only while no video has arrived.
     retry_seconds = 15 if VIDEO_ALWAYS_ON else 55
-    return (wake_active() and not _video_flowing.is_set() and
+    return (not cloud_video_recent() and wake_active() and not _video_flowing.is_set() and
             time.time() - last_p2p > retry_seconds)
 
 
@@ -244,12 +272,29 @@ def _notify_ha_ring():
     threading.Thread(target=_do, daemon=True).start()
 
 def flag_ring(source, detail=""):
-    global _ring_until
-    was_active = time.time() < _ring_until
-    _ring_until = time.time() + RING_SECONDS
+    global _ring_until, _ring_started_at
+    with _lock:
+        was_active = time.time() < _ring_until
+        if not was_active:
+            _ring_started_at = time.time()
+        _ring_until = time.time() + RING_SECONDS
     log(f"*** DOORBELL CALL detected ({source}): window {RING_SECONDS}s *** {detail}")
     if not was_active:
         _notify_ha_ring()
+        if (_runtime_mode == "online" and ONLINE_RING_SNAPSHOT
+                and VIDEO_CREDENTIAL and VIDEO_AUTH_VALID and VIDEO_STREAM_KEY_VALID):
+            def save_snapshot():
+                if not _snapshot_capture_lock.acquire(blocking=False):
+                    return
+                try:
+                    saved = capture_snapshot(_stream_hub, LAST_JPG, _video_requested.set,
+                                             cloud_video_recent)
+                    log("online snapshot saved" if saved else "online snapshot skipped")
+                except Exception as exc:
+                    log(f"online snapshot failed: {type(exc).__name__}")
+                finally:
+                    _snapshot_capture_lock.release()
+            threading.Thread(target=save_snapshot, daemon=True).start()
 
 
 def mark_reconnect():
@@ -832,6 +877,8 @@ def _maybe_complete_bootstrap():
 
 
 def handle_https(raw, addr):
+    if _runtime_mode == "online" and addr[0] != MONITOR_IP:
+        return forward_app_connection(raw, addr, DISCOVERY_HOST, 443)
     vlog(f"443 <- connection from {addr[0]}:{addr[1]}")
     peer_name = "(not sent)"
 
@@ -877,6 +924,20 @@ def handle_https(raw, addr):
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
             return
         hdrs = head[0].decode("latin1")
+        if _runtime_mode == "online":
+            # Never answer cloud requests from a cache or pretend an upload
+            # succeeded in online mode.
+            lengths = [line.split(":", 1)[1].strip()
+                       for line in hdrs.split("\r\n")[1:]
+                       if line.lower().startswith("content-length:")]
+            if (len(lengths) > 1 or (lengths and not lengths[0].isdigit())
+                    or any(line.lower().startswith("transfer-encoding:")
+                           for line in hdrs.split("\r\n")[1:])):
+                _http_reply(conn, "400 Bad Request")
+                return
+            if lengths and int(lengths[0]) > MAX_HTTP_BODY:
+                _http_reply(conn, "413 Payload Too Large")
+                return
         cl = 0
         for ln in hdrs.split("\r\n"):
             if ln.lower().startswith("content-length:"):
@@ -890,6 +951,21 @@ def handle_https(raw, addr):
         reqline = hdrs.split("\r\n", 1)[0]
         parts = reqline.split(" ")
         method, path = (parts[0], parts[1]) if len(parts) >= 2 else ("POST", "/")
+        if _runtime_mode == "online":
+            if len(body) != cl:
+                _http_reply(conn, "400 Bad Request")
+                return
+            try:
+                request = discovery_request(method, path, hdrs, body, DISCOVERY_HOST)
+            except ValueError:
+                _http_reply(conn, "404 Not Found")
+                return
+            try:
+                relay_discovery(conn, request,
+                                lambda: connect_pinned(DISCOVERY_HOST, 443, resolve_a))
+            except Exception as exc:
+                log(f"online discovery relay failed: {type(exc).__name__}")
+            return
         vlog("443 HTTP: " + reqline)
 
         if method in ("PUT", "POST") and "/mst/" not in path:
@@ -934,6 +1010,14 @@ def handle_https(raw, addr):
 # MQTT: offline (fake) emulation
 # --------------------------------------------------------------------------- #
 def _detect_alarm(topic, payload):
+    if _runtime_mode == "online":
+        # A report can also describe call end or unrelated device events.
+        # Only the observed doorbell event (19) starts a HA call.
+        text = payload.decode("utf-8", "replace").lower() if payload else ""
+        if ("alarm" in (topic or "").lower() or "report" in text):
+            if any(match.group(2) == "19" for match in ALARM_EVENT_RE.finditer(text)):
+                flag_ring("MQTT-ALARM", "online event 19")
+        return
     try:
         pj = json.loads(payload.decode("utf-8", "replace"))
         cmd = (pj.get("header", {}) or {}).get("command", "")
@@ -1082,6 +1166,8 @@ def handle_mqtt_fake(raw, addr):
 # MQTT: bootstrap (transparent proxy to the real cloud + capture)
 # --------------------------------------------------------------------------- #
 def _connect_real_broker(port):
+    if _runtime_mode == "online":
+        return connect_pinned(BROKER_HOST, port, resolve_a)
     last = None
     for ip in resolve_a(BROKER_HOST):
         try:
@@ -1110,11 +1196,12 @@ def _capture_shadow(payload):
 
 
 def handle_mqtt_proxy(raw, addr):
+    global _online_last_inject, _online_mqtt_count
     try:
         port = raw.getsockname()[1]
     except Exception:
         port = 1884
-    log(f"mqtt <- connection from {addr[0]}:{addr[1]} (bootstrap proxy)")
+    log(f"mqtt <- connection from {addr[0]}:{addr[1]} ({_runtime_mode} proxy)")
     _note_device_ip(addr[0])
     try:
         mon = server_ctx().wrap_socket(raw, server_side=True)
@@ -1133,6 +1220,9 @@ def handle_mqtt_proxy(raw, addr):
         return
     stop = threading.Event()
     wlock = threading.Lock()
+    registered = threading.Event()
+    subscribed = threading.Event()
+    accepted = threading.Event()
 
     def pump_down():
         try:
@@ -1141,11 +1231,21 @@ def handle_mqtt_proxy(raw, addr):
                 if pkt is None:
                     break
                 try:
+                    if _runtime_mode == "online" and pkt[0] == 0x20:
+                        if len(pkt) >= 4 and pkt[3] == 0:
+                            if not accepted.is_set():
+                                with _online_mqtt_lock:
+                                    _online_mqtt_count += 1
+                                    _online_mqtt.set()
+                                accepted.set()
+                                mark_reconnect()
                     if (pkt[0] >> 4) == 3:
                         topic, payload = parse_publish(pkt)
                         learn_devid(topic)
                         vlog(f"proxy cloud-> topic={topic!r} {dump(payload)}")
-                        if topic and topic.startswith("tdk/iot/shadow/get/"):
+                        if _runtime_mode == "online":
+                            note_cloud_video(payload)
+                        elif topic and topic.startswith("tdk/iot/shadow/get/"):
                             _capture_shadow(payload)
                 except Exception:
                     pass
@@ -1155,29 +1255,62 @@ def handle_mqtt_proxy(raw, addr):
             vlog(f"proxy pump_down end: {e!r}")
         finally:
             stop.set()
+            # Wake the upstream reader even when the monitor is idle.
+            try:
+                mon.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     threading.Thread(target=pump_down, daemon=True).start()
     try:
         while not stop.is_set():
-            pkt = _read_mqtt_packet(mon)
-            if pkt is None:
-                break
-            t = pkt[0] >> 4
-            if t == 1:
-                vlog(f"proxy CONNECT: {parse_mqtt_connect(pkt[_skip_rl(pkt):])}")
-            elif t == 8:
-                for tp in parse_subscribe_topics(pkt):
-                    learn_devid(tp)
-            elif t == 3:
-                topic, payload = parse_publish(pkt)
-                learn_devid(topic)
-                _detect_alarm(topic, payload)
-            real.sendall(pkt)
+            if mon.pending() or select.select([mon], [], [], 0.5)[0]:
+                pkt = _read_mqtt_packet(mon)
+                if pkt is None:
+                    break
+                t = pkt[0] >> 4
+                if t == 8:
+                    for tp in parse_subscribe_topics(pkt):
+                        learn_devid(tp)
+                        if devid() and tp == f"{devid()}/ust/json":
+                            subscribed.set()
+                elif t == 3:
+                    topic, payload = parse_publish(pkt)
+                    learn_devid(topic)
+                    _detect_alarm(topic, payload)
+                    if _runtime_mode == "online":
+                        try:
+                            if (json.loads(payload).get("header") or {}).get("command") == "register":
+                                registered.set()
+                        except (ValueError, TypeError, AttributeError):
+                            pass
+                real.sendall(pkt)
+            if (_runtime_mode == "online" and accepted.is_set() and registered.is_set()
+                    and subscribed.is_set() and devid() and should_inject_p2p(_online_last_inject)):
+                # Local wake is only sent after an explicit HA video/door
+                # request. Serialize it with cloud messages to the monitor.
+                with _online_inject_lock:
+                    if should_inject_p2p(_online_last_inject):
+                        _, p2p = build_p2pconnect()
+                        with wlock:
+                            mon.sendall(mk_publish(f"{devid()}/ust/json", p2p))
+                        _online_last_inject = time.time()
+                        log("online: local video wake sent")
     except Exception as e:
         vlog(f"proxy pump_up end: {e!r}")
     finally:
         stop.set()
+        if accepted.is_set():
+            with _online_mqtt_lock:
+                _online_mqtt_count -= 1
+                if _online_mqtt_count <= 0:
+                    _online_mqtt_count = 0
+                    _online_mqtt.clear()
         for s in (mon, real):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             try:
                 s.close()
             except Exception:
@@ -1185,9 +1318,29 @@ def handle_mqtt_proxy(raw, addr):
 
 
 def handle_mqtt(raw, addr):
-    if _runtime_mode == "bootstrap":
+    if _runtime_mode == "online" and addr[0] != MONITOR_IP:
+        try:
+            port = raw.getsockname()[1]
+        except OSError:
+            raw.close()
+            return
+        return forward_app_connection(raw, addr, BROKER_HOST, port)
+    if _runtime_mode in ("bootstrap", "online"):
         return handle_mqtt_proxy(raw, addr)
     return handle_mqtt_fake(raw, addr)
+
+
+def forward_app_connection(raw, addr, host, port):
+    # Other LAN clients see the vendor's original TLS certificate end to end.
+    # Never relay public clients or accept a destination from the client.
+    if not is_lan_client(addr[0]):
+        raw.close()
+        return
+    try:
+        tunnel_cloud(raw, host, port, resolve_a)
+    except Exception as exc:
+        raw.close()
+        vlog(f"online app tunnel ended: {type(exc).__name__}")
 
 
 # --------------------------------------------------------------------------- #
@@ -1666,6 +1819,9 @@ def control_http(port=8099):
                 _http_reply(c, "200 OK", (str(age) + "\n").encode())
             elif "/last.jpg" in first or "/photo" in first:
                 try:
+                    if (_runtime_mode == "online" and _ring_started_at and
+                            os.path.getmtime(LAST_JPG) < _ring_started_at):
+                        raise FileNotFoundError("No fresh online snapshot")
                     with open(LAST_JPG, "rb") as f:
                         im = f.read()
                     _http_reply(c, "200 OK", im, "image/jpeg")
@@ -1682,6 +1838,9 @@ def control_http(port=8099):
                       "can_open": bool(DEVICE_PASSWORD),
                       "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID and VIDEO_STREAM_KEY_VALID,
                       "video_always_on": VIDEO_ALWAYS_ON,
+                      "online_ring_snapshot": ONLINE_RING_SNAPSHOT,
+                      "online_mqtt_connected": _online_mqtt.is_set(),
+                      "cloud_video_recent": cloud_video_recent(),
                       "video_audio": VIDEO_AUDIO,
                       "video_flowing": _video_flowing.is_set(),
                       "video_hub": _stream_hub.status(),
@@ -1764,6 +1923,9 @@ def serve(port, handler):
 
 def main():
     global _runtime_mode
+    if MODE == "online" and (not MONITOR_IP or not is_lan_client(MONITOR_IP)
+                             or MONITOR_IP.startswith("127.")):
+        raise SystemExit("online mode requires a fixed LAN monitor_ip")
     os.makedirs(DATA, exist_ok=True)
     if MODE == "bootstrap" and AUTO_OFFLINE and os.path.exists(CAPTURED_FILE):
         _runtime_mode = "offline"
@@ -1777,6 +1939,9 @@ def main():
         log("BOOTSTRAP: proxying to the real cloud to capture discovery+shadow. "
             "Reconnect the monitor and make one test call; capture then completes "
             "and it switches to OFFLINE automatically.")
+    elif _runtime_mode == "online":
+        log("ONLINE experimental: forwarding discovery and MQTT to the cloud. "
+            "Cloud video requests take priority over local previews.")
     _announce_discovery()
     threading.Thread(target=wake_watcher, daemon=True).start()
     threading.Thread(target=control_http, daemon=True).start()

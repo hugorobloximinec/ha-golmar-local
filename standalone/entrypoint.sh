@@ -21,11 +21,15 @@ fi
 
 if [ "$DNS_SERVER" = "true" ] || [ "$DNS_SERVER" = "1" ]; then
     HOSTIP="${SERVER_IP:-$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')}"
-    echo "Built-in DNS: $DHOST, $BHOST and the cloud object store -> $HOSTIP (forwarding rest to $UP)"
+    echo "Built-in DNS: $DHOST, $BHOST -> $HOSTIP (forwarding rest to $UP)"
     # The call snapshot is uploaded to the vendor's object store (AWS S3 / Aliyun
     # OSS); catch those too so the photo reaches the fake-S3 with no extra rewrite.
-    printf 'no-resolv\nno-hosts\nserver=%s\naddress=/%s/%s\naddress=/%s/%s\naddress=/amazonaws.com/%s\naddress=/aliyuncs.com/%s\n' \
-        "$UP" "$DHOST" "$HOSTIP" "$BHOST" "$HOSTIP" "$HOSTIP" "$HOSTIP" > /etc/dnsmasq.conf
+    printf 'no-resolv\nno-hosts\nserver=%s\naddress=/%s/%s\naddress=/%s/%s\n' \
+        "$UP" "$DHOST" "$HOSTIP" "$BHOST" "$HOSTIP" > /etc/dnsmasq.conf
+    if [ "${MODE:-offline}" != "online" ]; then
+        printf 'address=/amazonaws.com/%s\naddress=/aliyuncs.com/%s\n' \
+            "$HOSTIP" "$HOSTIP" >> /etc/dnsmasq.conf
+    fi
     dnsmasq --conf-file=/etc/dnsmasq.conf --keep-in-foreground &
 fi
 

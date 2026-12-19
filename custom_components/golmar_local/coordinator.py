@@ -78,14 +78,17 @@ class GolmarLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if ring and not self._ring_on:
             # Rising edge: a new doorbell call.
             self.ring_event_ts = dt_util.utcnow()
-            self.hass.async_create_task(self._fetch_snapshot())
+            online = data.get("mode") == "online"
+            if not online or data.get("online_ring_snapshot"):
+                self.hass.async_create_task(self._fetch_snapshot(online=online))
         self._ring_on = ring
         return data
 
-    async def _fetch_snapshot(self) -> None:
+    async def _fetch_snapshot(self, *, online: bool = False) -> None:
         """Fetch the caller snapshot, waiting for the upload to finish."""
         await asyncio.sleep(SNAPSHOT_INITIAL_DELAY)
-        for _ in range(SNAPSHOT_RETRIES):
+        # An online snapshot may need to wake and decode the local stream.
+        for _ in range(20 if online else SNAPSHOT_RETRIES):
             try:
                 async with self._session.get(
                     self._url("/last.jpg"), timeout=ClientTimeout(total=5)
@@ -99,7 +102,7 @@ class GolmarLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             return
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("snapshot fetch retry: %s", err)
-            await asyncio.sleep(SNAPSHOT_RETRY_DELAY)
+            await asyncio.sleep(2 if online else SNAPSHOT_RETRY_DELAY)
         _LOGGER.warning("No fresh snapshot available after a call")
 
     async def async_wake(self) -> None:

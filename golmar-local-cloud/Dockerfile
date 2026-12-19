@@ -7,6 +7,8 @@ FROM ${BUILD_FROM}
 RUN apk add --no-cache python3 openssl iproute2 dnsmasq ffmpeg py3-cryptography
 
 COPY emulator/qvemu.py /opt/qvemu.py
+COPY emulator/cloud_transport.py /opt/cloud_transport.py
+COPY emulator/ring_snapshot.py /opt/ring_snapshot.py
 COPY emulator/qvvideo.py /opt/qvvideo.py
 COPY emulator/qvdoor.py /opt/qvdoor.py
 COPY emulator/stream_hub.py /opt/stream_hub.py

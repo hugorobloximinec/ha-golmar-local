@@ -2,6 +2,11 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.27
+
+- Amplía la espera de la foto cuando se captura desde el vídeo local en modo online.
+- Evita solicitar una foto local cuando la captura online está desactivada.
+
 ## 0.4.26
 
 - Corrige una posible interrupción del arranque al detectar la IP o los puertos.

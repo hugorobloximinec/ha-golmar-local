@@ -1,5 +1,9 @@
 # Golmar Local Cloud (add-on)
 
+The experimental `online` mode keeps the vendor connection open. Set a fixed
+`monitor_ip` and leave `video_always_on` disabled when testing G2Call+.
+See the [online testing guide](https://github.com/hugorobloximinec/ha-golmar-local/blob/online/docs/ONLINE.md).
+
 Local emulator of the Golmar/Quvii cloud for a door station you own. See the
 repository [README](https://github.com/hugorobloximinec/ha-golmar-local) and
 [setup guide](https://github.com/hugorobloximinec/ha-golmar-local/blob/main/docs/SETUP.md)

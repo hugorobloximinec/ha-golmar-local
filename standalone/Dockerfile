@@ -9,6 +9,8 @@ RUN apk add --no-cache openssl dnsmasq iproute2 ffmpeg \
     && pip install --no-cache-dir cryptography
 
 COPY golmar-local-cloud/emulator/qvemu.py /opt/qvemu.py
+COPY golmar-local-cloud/emulator/cloud_transport.py /opt/cloud_transport.py
+COPY golmar-local-cloud/emulator/ring_snapshot.py /opt/ring_snapshot.py
 COPY golmar-local-cloud/emulator/qvvideo.py /opt/qvvideo.py
 COPY golmar-local-cloud/emulator/qvdoor.py /opt/qvdoor.py
 COPY golmar-local-cloud/emulator/stream_hub.py /opt/stream_hub.py

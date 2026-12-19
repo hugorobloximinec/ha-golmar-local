@@ -15,6 +15,7 @@ get_option() { python3 /opt/golmar_config.py get "$1" "$2"; }
 DHOST="$(get_option discovery_host golmar.qvcloud.net)"
 BHOST="$(get_option broker_host mqttsr1.qvcloud.net)"
 UPSTREAM="$(get_option upstream_dns 1.1.1.1)"
+MODE="$(get_option mode bootstrap)"
 
 # Our LAN IP (host networking => this is the Home Assistant host IP).
 HOSTIP="$(get_option server_ip '')"
@@ -48,14 +49,12 @@ no-hosts
 server=${UPSTREAM:-1.1.1.1}
 address=/${DHOST}/${HOSTIP}
 address=/${BHOST}/${HOSTIP}
-# On a call the monitor uploads the doorbell snapshot over HTTPS to the vendor's
-# cloud object store (AWS S3 in the EU region, Aliyun OSS in CN). Point those at
-# us too so the photo reaches the built-in fake-S3 with no AdGuard/Pi-hole
-# rewrite. Safe: the monitor is a dedicated device that only ever talks to its
-# own vendor cloud, so catching all of amazonaws.com / aliyuncs.com is fine.
-address=/amazonaws.com/${HOSTIP}
-address=/aliyuncs.com/${HOSTIP}
 EOF
+        # Online mode leaves object storage with the vendor.
+        if [ "${MODE}" != "online" ]; then
+            printf 'address=/amazonaws.com/%s\naddress=/aliyuncs.com/%s\n' \
+                "${HOSTIP}" "${HOSTIP}" >> /etc/dnsmasq.conf
+        fi
         dnsmasq --conf-file=/etc/dnsmasq.conf --keep-in-foreground &
     fi
 fi

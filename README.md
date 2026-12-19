@@ -1,5 +1,8 @@
 # ha-golmar-local
 
+> La rama `online` incluye un modo experimental para mantener la conexión
+> oficial junto con Home Assistant. Consulta la [guía de pruebas](docs/ONLINE.md).
+
 **No vendor cloud, no account.** Golmar / Quvii video door stations in Home
 Assistant — doorbell events, caller snapshot, live video and door opening, all
 served locally from your own network.
