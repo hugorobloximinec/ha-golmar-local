@@ -164,6 +164,9 @@ _online_mqtt_count = 0
 _online_cloud_until = 0.0
 _online_inject_lock = threading.Lock()
 _online_last_inject = 0.0
+_online_diag_lock = threading.Lock()
+_online_diag = {"monitor_register_at": None, "cloud_video_at": None,
+                "monitor_video_reply_at": None, "monitor_video_code": None}
 
 
 def cloud_video_recent():
@@ -177,12 +180,46 @@ def note_cloud_video(payload):
         message = json.loads(payload)
         if (message.get("header") or {}).get("command") == "p2pconnect":
             _online_cloud_until = time.monotonic() + 90
+            with _online_diag_lock:
+                _online_diag["cloud_video_at"] = time.monotonic()
             if ONLINE_ALLOW_CONCURRENT_VIDEO:
                 log("online: cloud video request received; concurrent local video enabled")
             else:
                 log("online: cloud video request received; local preview deferred")
     except (ValueError, TypeError, AttributeError):
         pass
+
+
+def note_monitor_message(payload):
+    """Record only registration and video response metadata, without payloads."""
+    try:
+        message = json.loads(payload)
+        command = (message.get("header") or {}).get("command")
+        if command == "register":
+            with _online_diag_lock:
+                _online_diag["monitor_register_at"] = time.monotonic()
+        elif command == "p2pconnect":
+            content = message.get("content") or {}
+            result = content.get("result") or {}
+            code = str(result.get("code", "")) if isinstance(result, dict) else ""
+            code = code if re.fullmatch(r"-?\d{1,8}", code) else None
+            with _online_diag_lock:
+                _online_diag["monitor_video_reply_at"] = time.monotonic()
+                _online_diag["monitor_video_code"] = code
+            log(f"online: monitor video response code={code or 'unknown'} "
+                f"local={bool(content.get('loc-ip') and content.get('loc-udpport'))} "
+                f"relay={bool(content.get('utd-pub-ip') and content.get('utd-pub-udpport'))}")
+        return command
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def online_diagnostics():
+    now = time.monotonic()
+    with _online_diag_lock:
+        return {key.replace("_at", "_age_seconds") if key.endswith("_at") else key:
+                (round(now - value, 1) if value is not None else None)
+                if key.endswith("_at") else value for key, value in _online_diag.items()}
 
 
 def _note_device_ip(ip):
@@ -1295,11 +1332,8 @@ def handle_mqtt_proxy(raw, addr):
                     learn_devid(topic)
                     _detect_alarm(topic, payload)
                     if _runtime_mode == "online":
-                        try:
-                            if (json.loads(payload).get("header") or {}).get("command") == "register":
-                                registered.set()
-                        except (ValueError, TypeError, AttributeError):
-                            pass
+                        if note_monitor_message(payload) == "register":
+                            registered.set()
                 real.sendall(pkt)
             if (_runtime_mode == "online" and accepted.is_set() and registered.is_set()
                     and subscribed.is_set() and devid() and should_inject_p2p(_online_last_inject)):
@@ -1859,6 +1893,7 @@ def control_http(port=8099):
                       "online_ring_snapshot": ONLINE_RING_SNAPSHOT,
                       "online_allow_concurrent_video": ONLINE_ALLOW_CONCURRENT_VIDEO,
                       "online_mqtt_connected": _online_mqtt.is_set(),
+                      "online_diagnostics": online_diagnostics(),
                       "cloud_video_recent": cloud_video_recent(),
                       "video_audio": VIDEO_AUDIO,
                       "video_flowing": _video_flowing.is_set(),

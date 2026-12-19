@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.33
+
+- Añade al estado las edades del registro y de las peticiones y respuestas de vídeo online.
+- Registra el código de respuesta del monitor y la presencia de rutas de vídeo sin guardar su contenido.
+
 ## 0.4.32
 
 - Añade una opción experimental para probar vídeo local mientras G2Call+ solicita vídeo a la nube.

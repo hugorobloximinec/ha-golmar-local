@@ -87,6 +87,10 @@ only support one media session, so either view can fail or interrupt the other.
 The default is `false`, which gives G2Call+ priority. P2P wake requests and ring
 snapshots still defer to the cloud. Keep `video_always_on: false` when testing.
 
+In online mode, `/status` includes `online_diagnostics` with the ages in seconds
+of monitor registration, cloud video requests and monitor video replies, plus
+the numeric reply code. No request payloads or credentials are included.
+
 ## Typical flow
 
 1. Leave `mode: bootstrap` (default), start, reconnect the monitor's Wi-Fi, make

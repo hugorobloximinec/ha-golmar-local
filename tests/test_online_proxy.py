@@ -133,6 +133,21 @@ class OnlineTransportTests(unittest.TestCase):
                 self.assertTrue(qvemu.video_wanted())
                 self.assertFalse(qvemu.should_inject_p2p(0))
 
+    def test_online_diagnostics_excludes_payload_and_rejects_bad_codes(self):
+        diag = {"monitor_register_at": None, "cloud_video_at": None,
+                "monitor_video_reply_at": None, "monitor_video_code": None}
+        with patch.object(qvemu, "_online_diag", diag), patch.object(qvemu, "log") as log:
+            self.assertEqual(qvemu.note_monitor_message(b'{"header":{"command":"register"}}'), "register")
+            payload = b'{"header":{"command":"p2pconnect"},"content":{"result":{"code":"0"},"loc-ip":"private"}}'
+            qvemu.note_monitor_message(payload)
+            status = qvemu.online_diagnostics()
+            self.assertEqual(status["monitor_video_code"], "0")
+            self.assertIsNotNone(status["monitor_video_reply_age_seconds"])
+            self.assertNotIn("private", str(status) + str(log.call_args))
+            qvemu.note_monitor_message(b'{"header":{"command":"p2pconnect"},"content":{"result":{"code":"secret"}}}')
+            self.assertIsNone(qvemu.online_diagnostics()["monitor_video_code"])
+            self.assertIsNone(qvemu.note_monitor_message(b"not json"))
+
     def test_concurrent_video_still_requires_local_demand(self):
         with patch.object(qvemu, "_runtime_mode", "online"), \
                 patch.object(qvemu, "_online_cloud_until", float("inf")), \
