@@ -81,6 +81,12 @@ The add-on uses host networking and must be able to bind **port 443**.
 > `audio_age_seconds`. A null audio age means no audio has been received since
 > the add-on started. Unmute the player in Home Assistant to listen.
 
+In online mode, `online_allow_concurrent_video: true` enables an experimental
+local video attempt during the 90-second cloud-request window. The monitor may
+only support one media session, so either view can fail or interrupt the other.
+The default is `false`, which gives G2Call+ priority. P2P wake requests and ring
+snapshots still defer to the cloud. Keep `video_always_on: false` when testing.
+
 ## Typical flow
 
 1. Leave `mode: bootstrap` (default), start, reconnect the monitor's Wi-Fi, make

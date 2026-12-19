@@ -122,10 +122,27 @@ class OnlineTransportTests(unittest.TestCase):
         self.assertFalse(transport.is_lan_client("8.8.8.8"))
         self.assertFalse(transport.is_lan_client("invalid"))
         with patch.object(qvemu, "_runtime_mode", "online"), \
-                patch.object(qvemu, "_online_cloud_until", 0):
+                patch.object(qvemu, "_online_cloud_until", 0), \
+                patch.object(qvemu, "ONLINE_ALLOW_CONCURRENT_VIDEO", False), \
+                patch.object(qvemu, "VIDEO_ALWAYS_ON", True):
             qvemu.note_cloud_video(b'{"header":{"command":"p2pconnect"}}')
             self.assertTrue(qvemu.cloud_video_recent())
             self.assertFalse(qvemu.video_wanted())
+            self.assertFalse(qvemu.should_inject_p2p(0))
+            with patch.object(qvemu, "ONLINE_ALLOW_CONCURRENT_VIDEO", True):
+                self.assertTrue(qvemu.video_wanted())
+                self.assertFalse(qvemu.should_inject_p2p(0))
+
+    def test_concurrent_video_still_requires_local_demand(self):
+        with patch.object(qvemu, "_runtime_mode", "online"), \
+                patch.object(qvemu, "_online_cloud_until", float("inf")), \
+                patch.object(qvemu, "ONLINE_ALLOW_CONCURRENT_VIDEO", True), \
+                patch.object(qvemu, "VIDEO_ALWAYS_ON", False), \
+                patch.object(qvemu, "_video_demand") as demand:
+            demand.wanted.return_value = False
+            self.assertFalse(qvemu.video_wanted())
+            demand.wanted.return_value = True
+            self.assertTrue(qvemu.video_wanted())
             self.assertFalse(qvemu.should_inject_p2p(0))
 
     def test_app_tunnel_preserves_tls_bytes(self):

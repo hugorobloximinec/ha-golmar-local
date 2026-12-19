@@ -112,6 +112,7 @@ STREAM_PORT = int(opt("stream_port", 34567) or 34567)
 VIDEO_AUDIO = bool(opt("video_audio", False))         # optional G.711 audio mux
 VIDEO_ALWAYS_ON = bool(opt("video_always_on", False)) # keep a shared upstream alive
 ONLINE_RING_SNAPSHOT = bool(opt("online_ring_snapshot", False))
+ONLINE_ALLOW_CONCURRENT_VIDEO = bool(opt("online_allow_concurrent_video", False))
 
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
@@ -170,13 +171,16 @@ def cloud_video_recent():
 
 
 def note_cloud_video(payload):
-    """Give a cloud video request priority over a local preview."""
+    """Track cloud video requests to coordinate local previews."""
     global _online_cloud_until
     try:
         message = json.loads(payload)
         if (message.get("header") or {}).get("command") == "p2pconnect":
             _online_cloud_until = time.monotonic() + 90
-            log("online: cloud video request received; local preview deferred")
+            if ONLINE_ALLOW_CONCURRENT_VIDEO:
+                log("online: cloud video request received; concurrent local video enabled")
+            else:
+                log("online: cloud video request received; local preview deferred")
     except (ValueError, TypeError, AttributeError):
         pass
 
@@ -238,7 +242,8 @@ def wake_active():
 
 
 def video_wanted():
-    return not cloud_video_recent() and (VIDEO_ALWAYS_ON or _video_demand.wanted())
+    return (not cloud_video_recent() or ONLINE_ALLOW_CONCURRENT_VIDEO) and (
+        VIDEO_ALWAYS_ON or _video_demand.wanted())
 
 
 def request_video_preview():
@@ -1852,6 +1857,7 @@ def control_http(port=8099):
                       "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID and VIDEO_STREAM_KEY_VALID,
                       "video_always_on": VIDEO_ALWAYS_ON,
                       "online_ring_snapshot": ONLINE_RING_SNAPSHOT,
+                      "online_allow_concurrent_video": ONLINE_ALLOW_CONCURRENT_VIDEO,
                       "online_mqtt_connected": _online_mqtt.is_set(),
                       "cloud_video_recent": cloud_video_recent(),
                       "video_audio": VIDEO_AUDIO,

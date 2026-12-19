@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.32
+
+- Añade una opción experimental para probar vídeo local mientras G2Call+ solicita vídeo a la nube.
+- Mantiene desactivada la opción por defecto y conserva la prioridad de las solicitudes de conexión P2P de la app.
+
 ## 0.4.31
 
 - Corrige el estado MQTT online y la activación del vídeo local tras aceptar la conexión de Golmar.
