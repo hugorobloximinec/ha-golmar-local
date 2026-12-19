@@ -83,12 +83,13 @@ class VideoTests(unittest.TestCase):
         header[0] = 0xA0
         header[11:15] = len(payload).to_bytes(4, "little")
         stats, video = {}, []
-        with patch.object(qvvideo.socket, "create_connection"), \
+        with patch.object(qvvideo.socket, "create_connection") as connect, \
              patch.object(qvvideo, "_recv_exact", side_effect=[setup, header, payload, b""]), \
              patch.object(qvvideo, "_dec", side_effect=lambda data, key: data), \
              patch.object(qvvideo, "_build_play", return_value=b""):
-            qvvideo.stream_media("192.168.1.2", "test", "key", on_video=video.append,
+            qvvideo.stream_media("192.168.1.2", "test", "key", port=34568, on_video=video.append,
                                  should_stop=lambda: False, diagnostics=stats)
+        connect.assert_called_once_with(("192.168.1.2", 34568), timeout=4.0)
         self.assertEqual(video, [b"test"])
         self.assertEqual(stats["packet_types"], {"a0": 1})
         self.assertEqual(stats["video_frames"], 1)

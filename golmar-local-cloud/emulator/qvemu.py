@@ -93,6 +93,10 @@ DOOR_PW_SHA256 = bool(opt("door_password_sha256", True))
 VIDEO_AUTH_CODE = (opt("video_auth_code", "") or "").strip()
 VIDEO_AUTH_VALID = not VIDEO_AUTH_CODE or bool(re.fullmatch(r"[0-9a-fA-F]{64}", VIDEO_AUTH_CODE))
 VIDEO_CREDENTIAL = VIDEO_AUTH_CODE or DEVICE_PASSWORD
+VIDEO_STREAM_KEY = opt("video_stream_key", "") or ""
+VIDEO_STREAM_KEY_VALID = not VIDEO_STREAM_KEY or (
+    len(VIDEO_STREAM_KEY.encode("utf-8")) == 32 and "\0" not in VIDEO_STREAM_KEY
+)
 VIDEO_CHANNEL = int(opt("video_channel", 1) or 1)
 VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF)
 STREAM_PORT = int(opt("stream_port", 34567) or 34567)
@@ -903,6 +907,18 @@ def _detect_alarm(topic, payload):
     try:
         pj = json.loads(payload.decode("utf-8", "replace"))
         cmd = (pj.get("header", {}) or {}).get("command", "")
+        if cmd == "p2pconnect":
+            content = pj.get("content") or {}
+            result = content.get("result") or {}
+            code = result.get("code") if isinstance(result, dict) else None
+            port = content.get("loc-udpport")
+            log("mqtt <- p2pconnect response " + json.dumps({
+                "code": str(code) if str(code).lstrip("-").isdigit() else None,
+                "has_local_ip": bool(content.get("loc-ip")),
+                "local_udp_port": int(port) if str(port).isdigit() else None,
+                "has_public_peer": bool(content.get("pub-ip") and content.get("pub-udpport")),
+                "has_relay_peer": bool(content.get("utd-pub-ip") and content.get("utd-pub-udpport")),
+            }, sort_keys=True))
     except Exception:
         cmd = ""
     ptxt = payload.decode("utf-8", "replace") if payload else ""
@@ -1227,6 +1243,9 @@ def handle_stream(c):
     if not VIDEO_AUTH_VALID:
         _http_reply(c, "503 Service Unavailable", b"video_auth_code must be 64 hex characters\n")
         return
+    if not VIDEO_STREAM_KEY_VALID:
+        _http_reply(c, "503 Service Unavailable", b"video_stream_key must be 32 UTF-8 bytes\n")
+        return
     if not VIDEO_CREDENTIAL:
         _http_reply(c, "503 Service Unavailable", b"video credentials not set\n")
         return
@@ -1263,12 +1282,14 @@ def handle_stream(c):
         if not _wait_tcp(host, STREAM_PORT, 20):
             vlog("stream: monitor asleep (no stream port)")
             return
-        if not _wait_tcp(host, 443, 12):
+        if not VIDEO_STREAM_KEY and not _wait_tcp(host, 443, 12):
             log("stream: monitor CGI port 443 not reachable")
             return
-        key = None
+        key = VIDEO_STREAM_KEY or None
         key_error = "no response"
         for _ in range(6):
+            if key:
+                break
             try:
                 key = qvvideo.fetch_stream_key(host, VIDEO_CREDENTIAL)
                 key_error = "response without key"
@@ -1418,7 +1439,7 @@ def handle_stream(c):
             try:
                 reason = qvvideo.stream_media(
                     host, VIDEO_CREDENTIAL, key,
-                    channel=VIDEO_CHANNEL, stream=VIDEO_STREAM,
+                    channel=VIDEO_CHANNEL, stream=VIDEO_STREAM, port=STREAM_PORT,
                     on_video=on_video, on_audio=on_audio if audio_on else None,
                     should_stop=lambda: stop["v"], diagnostics=diagnostics)
                 log(f"*** STREAM session ended: {reason} ***")
@@ -1520,7 +1541,7 @@ def control_http(port=8099):
                       "have_discovery": bool(_disc_cache["body"]),
                       "server_ip": SERVER_IP,
                       "can_open": bool(DEVICE_PASSWORD),
-                      "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID,
+                      "can_stream": bool(VIDEO_CREDENTIAL) and VIDEO_AUTH_VALID and VIDEO_STREAM_KEY_VALID,
                       "monitor_ip": MONITOR_IP or _device_ip}
                 _http_reply(c, "200 OK", json.dumps(st).encode(), "application/json")
             elif "/open" in first:

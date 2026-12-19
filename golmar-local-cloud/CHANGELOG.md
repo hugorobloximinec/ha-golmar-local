@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.17
+
+- Permite usar una clave de vídeo de 32 bytes obtenida desde la cuenta Golmar, evitando la consulta CGI cuando se configura.
+- Aplica el puerto de vídeo configurado a la conexión real de reproducción.
+- Registra el resultado y la disponibilidad de candidatos de conexión P2P sin exponer claves ni identificadores de sesión.
+
 ## 0.4.16
 
 - Añade diagnósticos seguros de paquetes, fotogramas y FFmpeg cuando el vídeo no produce salida.

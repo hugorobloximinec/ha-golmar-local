@@ -224,6 +224,7 @@ def stream_media(
     *,
     channel: int = 1,
     stream: int = 2,
+    port: int = STREAM_PORT,
     on_video: Callable[[bytes], None],
     on_audio: Optional[Callable[[bytes], None]] = None,
     should_stop: Callable[[], bool],
@@ -240,7 +241,7 @@ def stream_media(
     """
     key = stream_key.encode("utf-8")[:32].ljust(32, b"\x00")
     stats = diagnostics if diagnostics is not None else {}
-    sock = socket.create_connection((host, STREAM_PORT), timeout=connect_timeout)
+    sock = socket.create_connection((host, port), timeout=connect_timeout)
     try:
         sock.sendall(_SETUP)
         setup = _recv_exact(sock, 32, time.time() + connect_timeout)
