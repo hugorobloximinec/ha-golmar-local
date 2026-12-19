@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.19
+
+- Evita reenviar solicitudes P2P mientras llegan fotogramas, reduciendo las interrupciones del directo.
+- Desactiva el audio por defecto para que su ausencia no impida iniciar el vídeo. Se puede activar en la configuración.
+
 ## 0.4.18
 
 - Corrige la recepción de mensajes MQTT divididos o agrupados y las respuestas a suscripciones múltiples.

@@ -101,7 +101,7 @@ VIDEO_STREAM_KEY_VALID = not VIDEO_STREAM_KEY or (
 VIDEO_CHANNEL = int(opt("video_channel", 1) or 1)
 VIDEO_STREAM = int(opt("video_stream", 2) or 2)       # 2 = "low" substream (CIF)
 STREAM_PORT = int(opt("stream_port", 34567) or 34567)
-VIDEO_AUDIO = bool(opt("video_audio", True))          # mux the monitor's G.711 audio
+VIDEO_AUDIO = bool(opt("video_audio", False))         # optional G.711 audio mux
 
 CERT = os.environ.get("TLS_CERT", os.path.join(DATA, "cert.pem"))
 KEY = os.environ.get("TLS_KEY", os.path.join(DATA, "key.pem"))
@@ -136,6 +136,7 @@ ALARM_EVENT_RE = re.compile(
 _lock = threading.Lock()
 _ring_until = 0.0
 _wake_until = 0.0
+_video_flowing = threading.Event()
 _last_reconnect = 0.0
 _device_ip = ""            # last IP the monitor connected from (for local door open)
 _disc_lock = threading.Lock()
@@ -196,6 +197,12 @@ def ring_active():
 
 def wake_active():
     return time.time() < _wake_until
+
+
+def should_inject_p2p(last_p2p):
+    # A second P2P request can replace the monitor's active media session.
+    # Retry only while no video has arrived.
+    return wake_active() and not _video_flowing.is_set() and time.time() - last_p2p > 55
 
 
 def _notify_ha_ring():
@@ -1031,7 +1038,7 @@ def handle_mqtt_fake(raw, addr):
                         log("mqtt -> register-reply injected")
                         mark_reconnect()
             # one p2pconnect push per connection while a wake window is active (video)
-            if injected and wake_active() and devid() and time.time() - last_p2p > 55:
+            if injected and devid() and should_inject_p2p(last_p2p):
                 try:
                     _, p2p = build_p2pconnect()
                     conn.sendall(mk_publish(f"{devid()}/ust/json", p2p))
@@ -1439,6 +1446,7 @@ def handle_stream(c):
             def on_video(b):
                 if stop["v"]:
                     raise OSError("stopped")
+                _video_flowing.set()
                 _enqueue(vq, b)
 
             def on_audio(b):
@@ -1486,6 +1494,7 @@ def handle_stream(c):
         vlog(f"handle_stream error: {e!r}")
     finally:
         stop["v"] = True
+        _video_flowing.clear()
         if ff and not diagnostics["output_bytes"]:
             snapshot = dict(diagnostics)
             if "packet_types" in snapshot:

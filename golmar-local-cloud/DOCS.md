@@ -51,7 +51,7 @@ The add-on uses host networking and must be able to bind **port 443**.
 | `video_channel` | `1` | **Live video.** Camera channel (`idc`) for the live stream. |
 | `video_stream` | `2` | Sub-stream selector (`ids`): `2` = "low" (CIF). Try `1` for the main stream. |
 | `stream_port` | `34567` | The monitor's local video port (hard-coded on these units; rarely changed). |
-| `video_audio` | `true` | Mux the door station's audio (G.711 A-law → AAC) into the live stream so you can hear the caller. Set `false` for video only. |
+| `video_audio` | `false` | Optionally mux the door station's audio (G.711 A-law → AAC). Enable it if your monitor supplies audio continuously; if the stream fails to start, leave it off. |
 
 > **Door open** is a direct local HTTPS unlock (`/tdkcgi`) to the monitor — no
 > cloud, no vendor code. The monitor only answers while awake, so `/open` wakes it

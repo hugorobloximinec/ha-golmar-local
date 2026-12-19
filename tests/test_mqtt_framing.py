@@ -24,6 +24,16 @@ class PlainTLSSocket:
 
 
 class MQTTFramingTests(unittest.TestCase):
+    def test_p2p_retries_only_before_video_arrives(self):
+        self.addCleanup(qvemu._video_flowing.clear)
+        qvemu._video_flowing.clear()
+        with patch.object(qvemu, "wake_active", return_value=True), \
+             patch.object(qvemu.time, "time", return_value=100):
+            self.assertTrue(qvemu.should_inject_p2p(0))
+            self.assertFalse(qvemu.should_inject_p2p(60))
+            qvemu._video_flowing.set()
+            self.assertFalse(qvemu.should_inject_p2p(0))
+
     def test_fragmented_connect_and_combined_subscribe_ping(self):
         client, server = socket.socketpair()
         client.settimeout(3)
