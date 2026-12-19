@@ -1,0 +1,79 @@
+# Changelog
+
+## 0.4.15
+
+- Añade este historial de cambios a la ficha del complemento en Home Assistant.
+
+## 0.4.14
+
+- Evita que FFmpeg se quede esperando indefinidamente al combinar audio y vídeo en directo. La corrección se probó con entradas sintéticas.
+
+## 0.4.13
+
+- Añade la opción `video_auth_code` para códigos de autenticación de Golmar.
+- Incluye una herramienta local opcional para obtener el código desde la nube de Golmar.
+- Detiene los reintentos cuando el monitor rechaza la autenticación.
+
+## 0.4.12
+
+- Añade detalles de diagnóstico cuando el CGI no devuelve la clave de vídeo y admite respuestas `streamKey`.
+
+## 0.4.11
+
+- Conecta el CGI de vídeo directamente por la red local y mejora los mensajes de errores de conexión.
+
+## 0.4.10
+
+- Distingue las conexiones cerradas antes de TLS y mejora el diagnóstico de vídeo.
+- Evita registrar contenido sensible de los mensajes MQTT.
+
+## 0.4.9
+
+- Mejora la compatibilidad con TLS 1.2 y la generación de certificados de descubrimiento.
+- Conserva una copia del par anterior cuando migra certificados generados por el complemento.
+
+## 0.4.7
+
+- Hace accesibles los datos en `data/` de la carpeta de configuración del complemento.
+- Guarda el certificado y la clave en `ssl/golmar_local_cloud/` y migra los existentes.
+- Permite regenerar el par TLS al borrar ambos archivos y reiniciar.
+
+## 0.4.6
+
+- Envía el aviso del timbre a Home Assistant mediante un webhook.
+
+## 0.4.5
+
+- Reduce el tiempo de arranque del vídeo HLS mediante el reenvío de cabeceras MPEG-TS.
+
+## 0.4.4
+
+- Añade la redirección del almacén de imágenes del fabricante para las fotos de llamada.
+
+## 0.4.3
+
+- Ajusta las marcas de tiempo al combinar el audio con el vídeo en directo.
+
+## 0.4.2
+
+- Envía las cabeceras HTTP del vídeo antes de esperar al monitor.
+
+## 0.4.1
+
+- Corrige un bloqueo que podía impedir nuevas sesiones de vídeo.
+
+## 0.4.0
+
+- Incorpora el audio G.711 del monitor al vídeo en directo.
+
+## 0.3.3
+
+- Limita la reescritura de `serverHost` al estado deseado del dispositivo.
+
+## 0.3.0
+
+- Añade vídeo local bajo demanda mediante el puerto 34567 y una salida MPEG-TS.
+
+## 0.2.0
+
+- Añade la apertura local mediante el CGI del monitor.

@@ -1,0 +1,35 @@
+# Golmar Local — historial de cambios
+
+El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
+
+## 0.4.15
+
+- Añade los historiales de cambios del proyecto y del complemento.
+
+## 0.4.14
+
+- Corrige la espera de FFmpeg al combinar audio y vídeo en directo.
+
+## 0.4.13
+
+- Añade compatibilidad con códigos de autenticación de vídeo emitidos por Golmar.
+
+## 0.4.12–0.4.9
+
+- Mejora los diagnósticos del vídeo local, la conexión CGI y la compatibilidad TLS.
+
+## 0.4.8
+
+- Actualiza el propietario y los enlaces de la integración HACS a `hugorobloximinec`.
+
+## 0.3.2 y 0.3.1
+
+- Incluye los iconos de marca en la integración de Home Assistant.
+
+## 0.3.0
+
+- Añade la entidad de cámara para el vídeo local.
+
+## 0.2.0
+
+- Añade el botón de apertura local en Home Assistant.
