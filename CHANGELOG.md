@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.16
+
+- Añade diagnósticos del vídeo local cuando FFmpeg no produce salida.
+
 ## 0.4.15
 
 - Añade los historiales de cambios del proyecto y del complemento.

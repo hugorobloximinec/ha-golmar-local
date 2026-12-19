@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.16
+
+- Añade diagnósticos seguros de paquetes, fotogramas y FFmpeg cuando el vídeo no produce salida.
+
 ## 0.4.15
 
 - Añade este historial de cambios a la ficha del complemento en Home Assistant.

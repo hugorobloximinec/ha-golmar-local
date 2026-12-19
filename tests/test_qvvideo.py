@@ -70,6 +70,31 @@ class VideoTests(unittest.TestCase):
                 qvvideo.fetch_stream_key("192.168.1.2", "test")
         self.assertTrue(rejected.exception.auth_rejected)
 
+    def test_stream_diagnostics_count_packets_and_frames(self):
+        setup = bytearray(32)
+        setup[0], setup[10] = 0xA9, 2
+        frame = bytearray(20)
+        frame[:4] = b"\x00\x00\x01\xe0"
+        frame[4:8] = (4).to_bytes(4, "little")
+        frame[16:18] = (352).to_bytes(2, "little")
+        frame[18:20] = (288).to_bytes(2, "little")
+        payload = bytes(frame) + b"test"
+        header = bytearray(32)
+        header[0] = 0xA0
+        header[11:15] = len(payload).to_bytes(4, "little")
+        stats, video = {}, []
+        with patch.object(qvvideo.socket, "create_connection"), \
+             patch.object(qvvideo, "_recv_exact", side_effect=[setup, header, payload, b""]), \
+             patch.object(qvvideo, "_dec", side_effect=lambda data, key: data), \
+             patch.object(qvvideo, "_build_play", return_value=b""):
+            qvvideo.stream_media("192.168.1.2", "test", "key", on_video=video.append,
+                                 should_stop=lambda: False, diagnostics=stats)
+        self.assertEqual(video, [b"test"])
+        self.assertEqual(stats["packet_types"], {"a0": 1})
+        self.assertEqual(stats["video_frames"], 1)
+        self.assertEqual(stats["media_bytes"], len(payload))
+        self.assertEqual(stats["pending_bytes"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

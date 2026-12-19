@@ -1240,6 +1240,8 @@ def handle_stream(c):
     ff = None
     aud_w = None
     stop = {"v": False}
+    diagnostics = {"output_bytes": 0}
+    ffmpeg_hints = set()
     try:
         try:
             import qvvideo
@@ -1324,9 +1326,29 @@ def handle_stream(c):
                 "-muxdelay", "0", "-muxpreload", "0", "pipe:1"]
         ff = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, pass_fds=(aud_r,) if audio_on else ())
+            stderr=subprocess.PIPE, pass_fds=(aud_r,) if audio_on else ())
         if audio_on:
             os.close(aud_r)  # the child owns the read end now
+
+        def _read_ffmpeg_errors():
+            # Keep only fixed labels. FFmpeg output can contain input data.
+            hints = ((b"invalid data", "invalid_data"),
+                     (b"non-existing pps", "missing_pps"),
+                     (b"sps unavailable", "missing_sps"),
+                     (b"could not find codec parameters", "codec_parameters"),
+                     (b"dimensions not set", "dimensions"),
+                     (b"error", "ffmpeg_error"),
+                     (b"broken pipe", "broken_pipe"))
+            try:
+                for line in iter(lambda: ff.stderr.readline(4096), b""):
+                    lower = line.lower()
+                    for marker, label in hints:
+                        if marker in lower:
+                            ffmpeg_hints.add(label)
+            except (OSError, ValueError):
+                pass
+
+        threading.Thread(target=_read_ffmpeg_errors, daemon=True).start()
 
         # Video and audio reach ffmpeg over two separate pipes, each drained by
         # its OWN writer thread fed from a bounded queue. This matters: with a
@@ -1364,7 +1386,8 @@ def handle_stream(c):
                     break
                 try:
                     write_one(b)
-                except Exception:
+                except Exception as exc:
+                    diagnostics["pipe_error"] = type(exc).__name__
                     stop["v"] = True
                     break
 
@@ -1397,10 +1420,10 @@ def handle_stream(c):
                     host, VIDEO_CREDENTIAL, key,
                     channel=VIDEO_CHANNEL, stream=VIDEO_STREAM,
                     on_video=on_video, on_audio=on_audio if audio_on else None,
-                    should_stop=lambda: stop["v"])
+                    should_stop=lambda: stop["v"], diagnostics=diagnostics)
                 log(f"*** STREAM session ended: {reason} ***")
             except Exception as e:
-                vlog(f"stream feed stopped: {e!r}")
+                diagnostics["feed_error"] = type(e).__name__
             finally:
                 stop["v"] = True
                 vq.put(None)
@@ -1426,12 +1449,20 @@ def handle_stream(c):
                 break
             try:
                 c.sendall(chunk)
+                diagnostics["output_bytes"] += len(chunk)
             except Exception:
                 break
     except Exception as e:
         vlog(f"handle_stream error: {e!r}")
     finally:
         stop["v"] = True
+        if ff and not diagnostics["output_bytes"]:
+            snapshot = dict(diagnostics)
+            if "packet_types" in snapshot:
+                snapshot["packet_types"] = snapshot["packet_types"].copy()
+            snapshot["ffmpeg_exit"] = ff.poll()
+            snapshot["ffmpeg_hints"] = sorted(ffmpeg_hints.copy())
+            log("stream: no output diagnostics=" + json.dumps(snapshot, sort_keys=True))
         try:
             if ff:
                 ff.kill()

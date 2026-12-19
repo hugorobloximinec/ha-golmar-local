@@ -227,6 +227,7 @@ def stream_media(
     on_video: Callable[[bytes], None],
     on_audio: Optional[Callable[[bytes], None]] = None,
     should_stop: Callable[[], bool],
+    diagnostics: Optional[dict] = None,
     keepalive_interval: float = 8.0,
     connect_timeout: float = 4.0,
     read_timeout: float = 6.0,
@@ -238,6 +239,7 @@ def stream_media(
     Returns a short reason string describing why it stopped.
     """
     key = stream_key.encode("utf-8")[:32].ljust(32, b"\x00")
+    stats = diagnostics if diagnostics is not None else {}
     sock = socket.create_connection((host, STREAM_PORT), timeout=connect_timeout)
     try:
         sock.sendall(_SETUP)
@@ -246,6 +248,7 @@ def stream_media(
             return "setup rejected"
         if setup[10] != 2:
             return "unexpected crypto profile"
+        stats["setup"] = "ok"
         sock.sendall(_build_play(device_password, channel, stream, key))
 
         buf = bytearray()
@@ -258,6 +261,10 @@ def stream_media(
                 return "no data (asleep?)" if not accepted else "stream ended"
             ph = _dec(hdr, key)
             ptype = ph[0]
+            stats["packets"] = stats.get("packets", 0) + 1
+            counts = stats.setdefault("packet_types", {})
+            name = f"{ptype:02x}"
+            counts[name] = counts.get(name, 0) + 1
             cps = int.from_bytes(ph[9:11], "little")
             mps = int.from_bytes(ph[11:15], "little")
             is_media = ptype in _MEDIA_TYPES
@@ -273,12 +280,18 @@ def stream_media(
                 accepted = True
             elif is_media:
                 data = (_dec(payload[:cps], key) + payload[cps:]) if cps else payload
+                stats["media_bytes"] = stats.get("media_bytes", 0) + len(data)
                 buf += data
                 for kind, frame in _iter_media_frames(buf):
+                    counter = kind + "_frames"
+                    stats[counter] = stats.get(counter, 0) + 1
                     if kind == "video":
                         on_video(frame)
                     elif on_audio is not None:
                         on_audio(frame)
+                stats["pending_bytes"] = len(buf)
+                if len(buf) > 8 * 1024 * 1024:
+                    return "media buffer exceeded"
             now = time.time()
             if accepted and keepalive_interval and now - last_keepalive >= keepalive_interval:
                 try:
