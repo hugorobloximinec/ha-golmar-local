@@ -1307,13 +1307,13 @@ def handle_stream(c):
             # -use_wallclock_as_timestamps: on a copied H.264 stream it yields
             # non-monotonic DTS that HA's HLS remuxer rejects ("Error muxing
             # stream (Invalid argument)") so the live view never starts.
-            # -max_interleave_delta 0 keeps the muxer from stalling on the two
-            # differently-paced live inputs.
+            # Bound how long the muxer waits for the slower input. A zero
+            # limit can buffer indefinitely when a track has no packets yet.
             cmd += ["-thread_queue_size", "512", "-f", "h264", "-framerate", "20", "-i", "pipe:0",
                     "-thread_queue_size", "512", "-f", "alaw", "-ar", "8000", "-ac", "1",
                     "-i", f"pipe:{aud_r}",
                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                    "-c:a", "aac", "-b:a", "64k", "-ar", "8000", "-max_interleave_delta", "0"]
+                    "-c:a", "aac", "-b:a", "64k", "-ar", "8000", "-max_interleave_delta", "1000000"]
         else:
             cmd += ["-f", "h264", "-framerate", "20", "-i", "pipe:0", "-c", "copy"]
         # -mpegts_flags +resend_headers re-sends PAT/PMT with every keyframe, and
