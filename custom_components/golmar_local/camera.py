@@ -42,7 +42,5 @@ class GolmarCamera(GolmarEntity, Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        """Still image: reuse the last doorbell snapshot if the stream is idle."""
-        if self.coordinator.snapshot:
-            return self.coordinator.snapshot
-        return await super().async_camera_image(width, height)
+        """Return the last doorbell image when one is available."""
+        return self.coordinator.snapshot

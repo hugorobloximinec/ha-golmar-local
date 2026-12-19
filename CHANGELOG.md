@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.24
+
+- Evita errores al solicitar la imagen de la cámara cuando todavía no hay una foto guardada.
+
 ## 0.4.23
 
 - Vídeo bajo demanda desde la cámara, con preparación temporal desde el botón de despertar.
