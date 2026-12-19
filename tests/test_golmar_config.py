@@ -1,12 +1,16 @@
 """Tests for add-on storage, configuration and TLS preparation."""
 
 import json
+import importlib.util
 import os
 from pathlib import Path
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -145,6 +149,89 @@ class ConfigTests(unittest.TestCase):
         details = config._openssl("x509", "-in", cert, "-noout", "-text").decode()
         self.assertIn("DNS:golmar.qvcloud.net", details)
         self.assertIn("DNS:mqttsr1.qvcloud.net", details)
+        self.assertIn("CA:FALSE", details)
+        self.assertIn("TLS Web Server Authentication", details)
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required")
+    def test_generated_legacy_tls_is_backed_up_and_upgraded_once(self):
+        hosts = ("golmar.qvcloud.net", "mqttsr1.qvcloud.net")
+        cert, key = Path(self.env["TLS_CERT"]), Path(self.env["TLS_KEY"])
+        cert.parent.mkdir()
+        sans = ("subjectAltName=DNS:golmar.qvcloud.net,DNS:mqttsr1.qvcloud.net,"
+                "DNS:*.qvcloud.net,DNS:*.amazonaws.com,DNS:*.aliyuncs.com")
+        config._openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key, "-out", cert, "-days", "3650",
+                        "-subj", "/CN=golmar.qvcloud.net", "-addext", sans,
+                        "-addext", "basicConstraints=critical,CA:TRUE")
+        original = (cert.read_bytes(), key.read_bytes())
+        data = Path(self.env["DATA_DIR"])
+        data.mkdir(parents=True)
+        (data / ".tls-initialized").touch()
+        config.prepare_tls(*hosts)
+        updated = (cert.read_bytes(), key.read_bytes())
+        self.assertNotEqual(original, updated)
+        self.assertEqual(next(cert.parent.glob("cert.pem.legacy-*.bak")).read_bytes(), original[0])
+        self.assertEqual(next(key.parent.glob("key.pem.legacy-*.bak")).read_bytes(), original[1])
+        details = config._openssl("x509", "-in", cert, "-noout", "-text").decode()
+        self.assertIn("CA:FALSE", details)
+        config.prepare_tls(*hosts)
+        self.assertEqual(updated, (cert.read_bytes(), key.read_bytes()))
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required")
+    def test_custom_ca_pair_is_preserved(self):
+        cert, key = Path(self.env["TLS_CERT"]), Path(self.env["TLS_KEY"])
+        cert.parent.mkdir()
+        config._openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key, "-out", cert, "-days", "1",
+                        "-subj", "/CN=custom.example")
+        original = (cert.read_bytes(), key.read_bytes())
+        data = Path(self.env["DATA_DIR"])
+        data.mkdir(parents=True)
+        (data / ".tls-initialized").touch()
+        config.prepare_tls("golmar.qvcloud.net", "mqttsr1.qvcloud.net")
+        self.assertEqual(original, (cert.read_bytes(), key.read_bytes()))
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required")
+    def test_discovery_tls_negotiates_12_and_records_sni(self):
+        config.prepare_tls("golmar.qvcloud.net", "mqttsr1.qvcloud.net")
+        path = (Path(__file__).resolve().parents[1]
+                / "golmar-local-cloud" / "emulator" / "qvemu.py")
+        spec = importlib.util.spec_from_file_location("test_qvemu", path)
+        emulator = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {"SERVER_IP": "127.0.0.1"}):
+            spec.loader.exec_module(emulator)
+
+        names, errors = [], []
+        def remember_sni(_sock, name, _context):
+            names.append(name)
+
+        server, client = socket.socketpair()
+        server.settimeout(5)
+        client.settimeout(5)
+        def serve():
+            try:
+                with emulator.server_ctx(tls12_only=True, on_sni=remember_sni).wrap_socket(
+                        server, server_side=True) as conn:
+                    conn.sendall(b"ok")
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE  # The test uses a self-signed pair.
+            with context.wrap_socket(client, server_hostname="golmar.qvcloud.net") as conn:
+                self.assertEqual(conn.version(), "TLSv1.2")
+                self.assertEqual(conn.recv(2), b"ok")
+        finally:
+            client.close()
+            thread.join(timeout=6)
+            server.close()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(names, ["golmar.qvcloud.net"])
 
 
 if __name__ == "__main__":

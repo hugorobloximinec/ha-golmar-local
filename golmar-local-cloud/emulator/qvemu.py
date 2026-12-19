@@ -331,10 +331,16 @@ def resolve_a(host, resolver=None, timeout=5):
 # --------------------------------------------------------------------------- #
 # TLS contexts
 # --------------------------------------------------------------------------- #
-def server_ctx():
+def server_ctx(*, tls12_only=False, on_sni=None):
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    if tls12_only:
+        # The vendor discovery endpoint negotiates TLS 1.2. Some embedded
+        # HTTPS clients fail when offered a TLS 1.3 server.
+        c.maximum_version = ssl.TLSVersion.TLSv1_2
     c.load_cert_chain(CERT, KEY)
     c.verify_mode = ssl.CERT_NONE
+    if on_sni is not None:
+        c.set_servername_callback(on_sni)
     try:
         c.set_ciphers("DEFAULT:@SECLEVEL=0")  # the monitor uses old TLS/ciphers
     except Exception:
@@ -794,12 +800,23 @@ def _maybe_complete_bootstrap():
 
 def handle_https(raw, addr):
     vlog(f"443 <- connection from {addr[0]}:{addr[1]}")
+    peer_name = "(not sent)"
+
+    def remember_sni(_socket, name, _context):
+        nonlocal peer_name
+        if name:
+            peer_name = name if re.fullmatch(r"[A-Za-z0-9._-]{1,253}", name) else "(invalid)"
+
     try:
-        conn = server_ctx().wrap_socket(raw, server_side=True)
+        conn = server_ctx(tls12_only=True, on_sni=remember_sni).wrap_socket(
+            raw, server_side=True)
     except Exception as e:
-        log(f"443 TLS FAILED (monitor rejects cert): {e!r}")
+        log(f"443 TLS handshake failed peer={addr[0]} sni={peer_name} "
+            f"error={type(e).__name__}: {e}")
         raw.close()
         return
+    vlog(f"443 TLS established peer={addr[0]} sni={peer_name} "
+         f"version={conn.version()}")
     try:
         conn.settimeout(8)
         data = b""
@@ -891,7 +908,7 @@ def handle_mqtt_fake(raw, addr):
     try:
         conn = server_ctx().wrap_socket(raw, server_side=True)
     except Exception as e:
-        log(f"mqtt TLS FAILED (monitor rejects cert): {e!r}")
+        log(f"mqtt TLS handshake failed peer={addr[0]} error={type(e).__name__}: {e}")
         raw.close()
         return
     try:

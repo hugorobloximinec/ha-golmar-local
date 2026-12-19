@@ -124,3 +124,15 @@ as expected. A new pair is generated when the add-on starts.
 
 **Privacy:** data and backups can contain device IDs, cloud credentials and
 snapshots. Protect the private key and never publish these files.
+
+### TLS compatibility
+
+The discovery endpoint negotiates TLS 1.2. Generated certificates now explicitly
+use server certificate extensions. On startup, an older generated certificate
+matching the add-on's previous settings is backed up alongside its key before
+replacement. Other certificate pairs are preserved.
+
+A self-signed certificate can still be rejected by a monitor that requires the
+vendor's certificate chain. The vendor's public certificate alone cannot be
+used to serve TLS without its matching private key. The add-on logs the peer
+and requested hostname on handshake failures to help diagnose remaining errors.

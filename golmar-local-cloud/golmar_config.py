@@ -5,6 +5,7 @@ overrides those options, and environment variables take precedence over both.
 The optional Supervisor options snapshot may contain device credentials.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -162,6 +163,65 @@ def _copy_pair(source_cert, source_key, cert, key):
         raise
 
 
+def _is_legacy_generated_cert(cert, discovery_host, broker_host):
+    """Recognize the old add-on's self-signed CA certificate conservatively."""
+    details = _openssl("x509", "-in", cert, "-noout", "-subject", "-issuer",
+                       "-nameopt", "RFC2253", "-ext",
+                       "basicConstraints,subjectAltName").decode("utf-8", "replace")
+    lines = details.splitlines()
+    subject = next((line.split("=", 1)[1].strip() for line in lines
+                    if line.startswith("subject=")), "")
+    issuer = next((line.split("=", 1)[1].strip() for line in lines
+                   if line.startswith("issuer=")), "")
+    names = set(re.findall(r"DNS:([^,\s]+)", details))
+    expected = {discovery_host, broker_host, "*.qvcloud.net",
+                "*.amazonaws.com", "*.aliyuncs.com"}
+    return (subject == issuer == f"CN={discovery_host}"
+            and "CA:TRUE" in details and names == expected)
+
+
+def _backup_tls_pair(cert, key):
+    """Keep the original pair before replacing a generated certificate."""
+    fingerprint = hashlib.sha256(cert.read_bytes()).hexdigest()[:16]
+    backup_cert = cert.with_name(f"{cert.name}.legacy-{fingerprint}.bak")
+    backup_key = key.with_name(f"{key.name}.legacy-{fingerprint}.bak")
+    if backup_cert.exists() or backup_key.exists():
+        if (not backup_cert.exists() or not backup_key.exists()
+                or backup_cert.read_bytes() != cert.read_bytes()
+                or backup_key.read_bytes() != key.read_bytes()):
+            raise ValueError("Existing TLS backup does not match the active pair")
+    else:
+        _copy_pair(cert, key, backup_cert, backup_key)
+    return backup_cert, backup_key
+
+
+def _replace_file(source, target, mode):
+    """Replace one file atomically using a temporary file in its directory."""
+    fd, name = tempfile.mkstemp(dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as out, source.open("rb") as inp:
+            shutil.copyfileobj(inp, out)
+        os.chmod(name, mode)
+        os.replace(name, target)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def _generate_tls_pair(cert, key, discovery_host, broker_host):
+    """Generate a server leaf with explicit X.509 extensions."""
+    with tempfile.TemporaryDirectory() as tmp:
+        temp_cert, temp_key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+        sans = (f"subjectAltName=DNS:{discovery_host},DNS:{broker_host},"
+                "DNS:*.qvcloud.net,DNS:*.amazonaws.com,DNS:*.aliyuncs.com")
+        _openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", temp_key,
+                 "-out", temp_cert, "-days", "3650", "-subj", f"/CN={discovery_host}",
+                 "-addext", sans, "-addext", "basicConstraints=critical,CA:FALSE",
+                 "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
+                 "-addext", "extendedKeyUsage=serverAuth")
+        _validate_pair(temp_cert, temp_key)
+        _copy_pair(temp_cert, temp_key, cert, key)
+
+
 def prepare_tls(discovery_host, broker_host):
     """Keep an existing pair, migrate a legacy pair, or generate a new pair."""
     data = Path(os.environ.get("DATA_DIR", "/data"))
@@ -182,6 +242,23 @@ def prepare_tls(discovery_host, broker_host):
         raise ValueError(f"Incomplete TLS pair at {cert} and {key}; restore both files")
     if cert.exists():
         _validate_pair(cert, key)
+        # Only migrate a pair matching the add-on's old generated certificate.
+        # User-supplied pairs with other attributes are left untouched.
+        if (marker is not None and marker.exists()
+                and _is_legacy_generated_cert(cert, discovery_host, broker_host)):
+            backup_cert, backup_key = _backup_tls_pair(cert, key)
+            # Generate and validate separately before touching the active pair.
+            with tempfile.TemporaryDirectory() as tmp:
+                new_cert, new_key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+                _generate_tls_pair(new_cert, new_key, discovery_host, broker_host)
+                _replace_file(new_key, key, 0o600)
+                try:
+                    _replace_file(new_cert, cert, 0o644)
+                except OSError:
+                    _replace_file(backup_key, key, 0o600)
+                    raise
+            print(f"Updated generated TLS pair; backup at {backup_cert} and {backup_key}",
+                  flush=True)
         mark_initialized()
         return
 
@@ -207,14 +284,7 @@ def prepare_tls(discovery_host, broker_host):
     for host in (discovery_host, broker_host):
         if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
             raise ValueError("Invalid discovery or broker hostname")
-    with tempfile.TemporaryDirectory() as tmp:
-        temp_cert, temp_key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
-        sans = f"subjectAltName=DNS:{discovery_host},DNS:{broker_host},DNS:*.qvcloud.net,DNS:*.amazonaws.com,DNS:*.aliyuncs.com"
-        _openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", temp_key,
-                 "-out", temp_cert, "-days", "3650", "-subj", f"/CN={discovery_host}",
-                 "-addext", sans)
-        _validate_pair(temp_cert, temp_key)
-        _copy_pair(temp_cert, temp_key, cert, key)
+    _generate_tls_pair(cert, key, discovery_host, broker_host)
     mark_initialized()
     print(f"Generated TLS pair at {cert} and {key}", flush=True)
 
