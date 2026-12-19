@@ -2,6 +2,10 @@
 
 El historial completo del complemento está en [golmar-local-cloud/CHANGELOG.md](golmar-local-cloud/CHANGELOG.md). Las versiones publicadas también incluyen sus notas en [GitHub Releases](https://github.com/hugorobloximinec/ha-golmar-local/releases).
 
+## 0.4.18
+
+- Corrige la recepción de mensajes MQTT del monitor y la activación del vídeo tras el registro.
+
 ## 0.4.17
 
 - Añade una clave de vídeo opcional para la reproducción, corrige el uso del puerto de vídeo y mejora el diagnóstico P2P.

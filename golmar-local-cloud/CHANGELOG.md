@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.18
+
+- Corrige la recepción de mensajes MQTT divididos o agrupados y las respuestas a suscripciones múltiples.
+- Espera al registro del monitor antes de solicitar el vídeo y atiende las solicitudes de activación sin esperar al siguiente mensaje.
+
 ## 0.4.17
 
 - Permite usar una clave de vídeo de 32 bytes obtenida desde la cuenta Golmar, evitando la consulta CGI cuando se configura.

@@ -34,6 +34,7 @@ import json
 import os
 import random
 import re
+import select
 import socket
 import ssl
 import struct
@@ -942,7 +943,9 @@ def handle_mqtt_fake(raw, addr):
         return
     try:
         conn.settimeout(10)
-        buf = conn.recv(4096)
+        # TCP/TLS is a byte stream. A recv may contain a partial MQTT packet
+        # or several packets, so consume exactly one complete frame at a time.
+        buf = _read_mqtt_packet(conn)
         if not buf or (buf[0] >> 4) != 1:
             return
         info = parse_mqtt_connect(buf[_skip_rl(buf):])
@@ -953,19 +956,25 @@ def handle_mqtt_fake(raw, addr):
         injected = False
         last_p2p = 0.0
         while True:
-            try:
-                more = conn.recv(8192)
-            except socket.timeout:
+            # TLS may already have decrypted bytes buffered even when the
+            # underlying socket is not readable. Poll to service wake requests.
+            if conn.pending() or select.select([conn], [], [], 0.5)[0]:
+                more = _read_mqtt_packet(conn)
+                if more is None:
+                    break
+            else:
                 more = None
             if more is not None:
                 if not more:
                     break
                 t = more[0] >> 4
                 if t == 8:  # SUBSCRIBE -> SUBACK granting QoS1 (as the real cloud)
-                    pid = more[2:4]
-                    for tp in parse_subscribe_topics(more):
+                    start = _skip_rl(more)
+                    pid = more[start:start + 2]
+                    topics = parse_subscribe_topics(more)
+                    for tp in topics:
                         learn_devid(tp)
-                    conn.sendall(bytes([0x90, 0x03]) + pid + bytes([0x01]))
+                    conn.sendall(bytes([0x90]) + enc_rl(2 + len(topics)) + pid + bytes([0x01]) * len(topics))
                     vlog("mqtt SUBACK (QoS1)")
                 elif t == 12:  # PINGREQ
                     conn.sendall(bytes([0xd0, 0x00]))
@@ -1022,7 +1031,7 @@ def handle_mqtt_fake(raw, addr):
                         log("mqtt -> register-reply injected")
                         mark_reconnect()
             # one p2pconnect push per connection while a wake window is active (video)
-            if wake_active() and devid() and time.time() - last_p2p > 55:
+            if injected and wake_active() and devid() and time.time() - last_p2p > 55:
                 try:
                     _, p2p = build_p2pconnect()
                     conn.sendall(mk_publish(f"{devid()}/ust/json", p2p))
