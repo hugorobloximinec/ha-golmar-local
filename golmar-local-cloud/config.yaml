@@ -1,11 +1,11 @@
 # Home Assistant add-on manifest
-name: Golmar Local Cloud
-version: "0.4.27"
+name: Golmar Local Cloud (online)
+version: "0.4.28"
 slug: golmar_local_cloud
 description: >-
-  Local emulator of the Golmar/Quvii cloud so an ART4HW / G2Call+ video
-  door station keeps working fully offline. Not affiliated with Golmar/Quvii.
-url: https://github.com/hugorobloximinec/ha-golmar-local
+  Experimental online branch for Golmar/G2Call+ and Home Assistant.
+  Keeps the vendor cloud connection available for the official app.
+url: https://github.com/hugorobloximinec/ha-golmar-local/tree/online
 arch:
   - aarch64
   - amd64

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.28
+
+- Distingue el complemento y el repositorio de la rama online en la tienda de Home Assistant.
+
 ## 0.4.27
 
 - Añade el modo experimental online con conexión continua a la nube y verificación de su certificado.
