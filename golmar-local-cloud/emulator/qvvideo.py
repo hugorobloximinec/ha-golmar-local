@@ -28,6 +28,7 @@ Requires the `cryptography` package for AES; the rest is the standard library.
 from __future__ import annotations
 
 import hashlib
+import re
 import socket
 import ssl
 import struct
@@ -68,6 +69,10 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+class StreamKeyError(ValueError):
+    """A CGI response without a stream key, with safe diagnostic details."""
+
+
 def fetch_stream_key(
     host: str,
     device_password: str,
@@ -105,7 +110,18 @@ def fetch_stream_key(
     opener = urllib.request.build_opener(*handlers)
     with opener.open(req, timeout=timeout) as r:
         root = ET.fromstring(r.read())
-    return root.findtext(".//key")
+    tags, codes = [], []
+    for element in root.iter():
+        tag = element.tag.rsplit("}", 1)[-1].lower()
+        if re.fullmatch(r"[a-z_]{1,32}", tag) and tag not in tags:
+            tags.append(tag)
+        value = (element.text or "").strip()
+        if tag in ("key", "streamkey", "stream_key") and value:
+            return value
+        if tag in ("error", "code", "result") and re.fullmatch(r"-?\d{1,8}", value):
+            codes.append(value)
+    raise StreamKeyError(f"CGI without key; codes={','.join(codes) or 'none'}; "
+                         f"tags={','.join(tags[:12]) or 'none'}")
 
 
 def _build_play(device_password: str, channel: int, stream: int, key: bytes) -> bytes:

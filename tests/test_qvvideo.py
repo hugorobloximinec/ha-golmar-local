@@ -32,6 +32,19 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(xml.findtext(".//password"),
                          hashlib.sha256(b"test-password").hexdigest())
 
+    def test_stream_key_response_variants_and_safe_errors(self):
+        with patch("urllib.request.build_opener") as build:
+            build.return_value.open.return_value = io.BytesIO(
+                b"<envelope><content><streamKey>test-key</streamKey></content></envelope>")
+            self.assertEqual(qvvideo.fetch_stream_key("192.168.1.2", "test"), "test-key")
+            build.return_value.open.return_value = io.BytesIO(
+                b"<envelope><error>-12</error><message>secret value</message></envelope>")
+            with self.assertRaises(qvvideo.StreamKeyError) as caught:
+                qvvideo.fetch_stream_key("192.168.1.2", "test")
+        self.assertIn("codes=-12", str(caught.exception))
+        self.assertIn("tags=envelope,error,message", str(caught.exception))
+        self.assertNotIn("secret value", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

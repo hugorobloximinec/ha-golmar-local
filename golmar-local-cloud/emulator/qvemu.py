@@ -1264,6 +1264,9 @@ def handle_stream(c):
             try:
                 key = qvvideo.fetch_stream_key(host, DEVICE_PASSWORD)
                 key_error = "response without key"
+            except qvvideo.StreamKeyError as exc:
+                key = None
+                key_error = str(exc)
             except Exception as exc:
                 key = None
                 code = getattr(exc, "code", None)
