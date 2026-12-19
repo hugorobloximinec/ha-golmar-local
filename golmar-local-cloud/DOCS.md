@@ -139,3 +139,5 @@ and requested hostname on handshake failures to help diagnose remaining errors.
 Connections closed before a TLS ClientHello are logged separately. Video key
 failures report the HTTP status or error type without logging credentials.
 MQTT debug logs show payload lengths to avoid exposing credentials and keys.
+The video CGI uses a direct LAN connection and waits for the monitor's HTTPS
+port before reading the stream key. Network errors include their cause type.

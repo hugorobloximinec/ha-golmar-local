@@ -1255,6 +1255,9 @@ def handle_stream(c):
         if not _wait_tcp(host, STREAM_PORT, 20):
             vlog("stream: monitor asleep (no stream port)")
             return
+        if not _wait_tcp(host, 443, 12):
+            log("stream: monitor CGI port 443 not reachable")
+            return
         key = None
         key_error = "no response"
         for _ in range(6):
@@ -1264,7 +1267,16 @@ def handle_stream(c):
             except Exception as exc:
                 key = None
                 code = getattr(exc, "code", None)
-                key_error = f"HTTP {code}" if isinstance(code, int) else type(exc).__name__
+                reason = getattr(exc, "reason", None)
+                if isinstance(code, int):
+                    key_error = f"HTTP {code}"
+                elif isinstance(reason, BaseException):
+                    key_error = f"{type(exc).__name__}/{type(reason).__name__}"
+                    errno = getattr(reason, "errno", None)
+                    if isinstance(errno, int):
+                        key_error += f" errno={errno}"
+                else:
+                    key_error = type(exc).__name__
             if key:
                 break
             time.sleep(1)

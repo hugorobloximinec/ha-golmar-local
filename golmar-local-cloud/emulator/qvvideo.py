@@ -97,8 +97,13 @@ def fetch_stream_key(
         headers={"Content-Type": "application/xml"},
         method="POST",
     )
-    ctx = ssl._create_unverified_context() if scheme == "https" else None
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+    # This CGI is on the monitor's LAN address. Do not send its credentials
+    # through a system HTTP proxy, which can also make local access fail.
+    handlers = [urllib.request.ProxyHandler({})]
+    if scheme == "https":
+        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    opener = urllib.request.build_opener(*handlers)
+    with opener.open(req, timeout=timeout) as r:
         root = ET.fromstring(r.read())
     return root.findtext(".//key")
 
